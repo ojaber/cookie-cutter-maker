@@ -1334,8 +1334,15 @@ function outlineSvg(entry, preview = false) {
   const holes = $('keepHoles').checked && polygon && polygon.type === 'Polygon' ? polygon.coordinates.slice(1) : [];
   const mirror = $('mirror').checked;
   const drawing = preview ? entry.data.drawing : '';
-  if (!entry.svg || (!holes.length && !mirror && !drawing)) return entry.svg;
+  if (!entry.svg || (!holes.length && !mirror && !preview)) return entry.svg;
   const doc = new DOMParser().parseFromString(entry.svg, 'image/svg+xml');
+  const [left, , width, height] = doc.documentElement.getAttribute('viewBox').split(' ').map(Number);
+  if (preview) {
+    // The outline is one unit across. Safari rounds a picture's size down, so
+    // without a bigger one anything not square has no height and does not load.
+    doc.documentElement.setAttribute('width', 1000 * width);
+    doc.documentElement.setAttribute('height', 1000 * height);
+  }
   const group = doc.querySelector('g');
   const addPath = (d, fill) => {
     const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -1350,7 +1357,6 @@ function outlineSvg(entry, preview = false) {
   }
   for (const ring of holes) addPath(`M${ring.map((p) => p.join(',')).join('L')}Z`, 'white');
   if (mirror) {
-    const [left, , width] = doc.documentElement.getAttribute('viewBox').split(' ').map(Number);
     group.setAttribute('transform', `translate(${2 * left + width},0) scale(-1,1) ${group.getAttribute('transform')}`);
   }
   return new XMLSerializer().serializeToString(doc);
