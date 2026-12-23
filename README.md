@@ -35,7 +35,10 @@ make docker-up        # or: docker compose up --build
 ```
 
 The server stores nothing: uploads and generated files only exist for the
-length of the request that uses them, and your browser holds the results.
+length of the request that uses them, and your browser holds the results. It
+keeps your last shape, its settings and its cutter, so they are still there
+after a refresh or when a phone closes the tab. A new shape replaces the old
+one. **Start over** erases it, and so does opening the page after a week away.
 
 ## The web app
 
@@ -180,7 +183,7 @@ The defaults assume the instance is reachable from the open internet:
   limit (`JOB_TIMEOUT_SECONDS`). A job that hits either is stopped, its sender
   gets a message saying so, and the worker is replaced. Each concurrent job has
   its own worker, so memory use grows with `HEAVY_CONCURRENCY`.
-- **Nothing is stored.** Each request works in a scratch directory that is
+- **Nothing is stored on the server.** Each request works in a scratch directory that is
   deleted before the response goes out, so visitors' images are never kept and
   the disk cannot fill. A trace posted back to `/stl/generate` is treated as
   untrusted input: its shape, size and coordinates are checked before it
@@ -208,7 +211,7 @@ Three things to know about the free plan:
   The app retries through the wake-up rather than showing an error.
 - **The disk is ephemeral**, which does not matter: the app never writes
   anything that has to survive. Your source, outline and cutter live in the
-  browser tab, so a restart in the middle of a session loses nothing.
+  browser, so a restart in the middle of a session loses nothing.
 
 ### Two sites from one repository
 

@@ -193,6 +193,8 @@
       border: 1px solid var(--border); color: var(--text-3); background: var(--surface-2); white-space: nowrap;
     }
     .pill:empty { display: none; }
+    .start-over { font: inherit; font-size: 13.5px; color: var(--text-2); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; background: none; border: 0; padding: 6px 4px; }
+    .start-over:hover { color: var(--text); }
     .pill.accent { color: var(--accent-ink); background: var(--accent-soft); border-color: var(--accent-soft-border); }
     .pill.ok { color: var(--ok-ink); background: var(--ok-soft); border-color: var(--ok-border); }
     .pill.busy { color: var(--info-ink); background: var(--info-soft); border-color: var(--info-border); }
@@ -504,6 +506,7 @@
       .btn { min-height: 48px; }
       summary, details.hint > summary { min-height: 44px; align-items: center; }
       .icon-btn { width: 44px; height: 44px; }
+      .start-over { min-height: 44px; margin: -8px 0; }
       .chip { min-height: 44px; display: inline-flex; align-items: center; }
 
       /* The little "?" stays visually small but gets a finger-sized hit area. */
@@ -568,6 +571,7 @@
       <header class="step-head">
         <span class="step-num" aria-hidden="true">1</span>
         <h2>Choose your shape</h2>
+        <button class="start-over" id="btnStartOver" type="button" hidden>Start over</button>
         <span class="pill" id="pill1"></span>
       </header>
       <div class="step-body">
@@ -913,9 +917,9 @@
 </main>
 
 <footer class="site-foot">
-  <span>Your files are never stored.</span>
-  <span aria-hidden="true">·</span>
-  <a href="/docs" target="_blank" rel="noopener">API</a>
+  <span>Your files are kept only on your device.</span>
+  <span id="apiLink" hidden><span aria-hidden="true">·</span>
+  <a href="/docs" target="_blank" rel="noopener">API</a></span>
 </footer>
 
 <script>
@@ -989,7 +993,10 @@ function unlockSteps() {
 
 /* ── What this copy of the site can do ────────────────────────────────── */
 const features = fetch('/features').then((r) => r.json()).catch(() => ({}));
-features.then((f) => { $('tabPrompt').hidden = !f.image_generation; });
+features.then((f) => {
+  $('tabPrompt').hidden = !f.image_generation;
+  $('apiLink').hidden = f.engine === 'browser';   // plain files have no API
+});
 
 /* ── Range bindings ───────────────────────────────────────────────────── */
 function bindRange(id, outId, fmt = (v) => v) {
@@ -1060,7 +1067,9 @@ function setMode(m) {
   if (m === 'grid') renderGridPreview();
   else showSourcePreview();   // the grid preview may have replaced it
 }
-for (const key of Object.keys(TABS)) TABS[key].tab.addEventListener('click', () => setMode(key));
+for (const key of Object.keys(TABS)) {
+  TABS[key].tab.addEventListener('click', () => { setMode(key); keepSettings(); });
+}
 
 /* ── Grid builder ─────────────────────────────────────────────────────── */
 function gridSpecFromInputs() {
@@ -1268,14 +1277,15 @@ function applyTopologyResponse(data, sourceKind) {
 /* ── Session state ────────────────────────────────────────────────────── */
 // Everything the three steps need lives here, in the browser. The server keeps
 // nothing between requests: a trace comes back as data, and a cutter is built
-// by posting that data back, so there is no job for a restart to lose.
+// by posting that data back, so there is no job for a restart to lose. A copy
+// is kept in this browser (see "Keeping the work").
 //
 // `current` is the shape step 2 shows: where it came from (captured when it
 // was traced, so switching tabs or picking another file afterwards never
 // changes what Generate builds), the trace, and the settings it was traced
 // with. `cutter` is the last cutter built from it.
 let current = null;   // { source, data, trace, svg, traceKey }
-let cutter = null;    // { stl: Blob, name, info, stlKey }
+let cutter = null;    // { stl: Blob, name, info, stlKey, size }
 
 function traceSettingsKey() {
   return JSON.stringify(TRACE_SETTING_IDS.map((id) => $(id).value));
@@ -1805,8 +1815,11 @@ function setCurrent(entry) {
   applyBorder(entry);
   showSourcePreview();
   showOutlinePreview();
+  $('btnStartOver').hidden = false;
+  if (entry.restored) return;   // it is saved already, and may have a cutter to show
   if (entry.source.kind === 'stl') showInViewer(entry.source.file, true);
   else if (stlMesh) setViewerStale(true);   // the mesh on screen is from the old outline
+  keepShape(entry);
 }
 
 // No usable shape: put steps 2 and 3 back to how they start, so nothing can
@@ -1824,7 +1837,176 @@ function clearCurrent() {
   lockSteps();
   setPill(2, '');
   setPill(3, '');
+  $('btnStartOver').hidden = true;
+  inTurn(eraseFiles);
 }
+
+/* ── Keeping the work ─────────────────────────────────────────────────── */
+// Phones drop a page that is in the background and load it fresh later. So the
+// last shape is kept in this browser and put back. Only ever one: the next
+// shape overwrites it, "Start over" erases it, and so does a visit after a
+// week of not being used.
+//
+// Settings go in localStorage, which is saved at once, even as a page is being
+// dropped. The files go in IndexedDB, which has the room.
+const KEEP = 'ccm-work';
+const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+const KEEP_MAX_BYTES = 20 * 1024 * 1024;   // a bigger 3D model is not kept
+const KEPT_IDS = [...TRACE_SETTING_IDS, ...STL_SETTING_IDS, 'gridCols', 'gridRows', 'gridCellW', 'gridCellH', 'prompt'];
+let paused = true;   // nothing is saved until the last work is back
+
+function keepSettings() {
+  if (paused) return;
+  const values = {};
+  for (const id of KEPT_IDS) values[id] = $(id).type === 'checkbox' ? $(id).checked : $(id).value;
+  try {
+    localStorage.setItem(KEEP, JSON.stringify({
+      usedAt: Date.now(), mode, values, widthMax: $('width').max, borderChosen, stlWidthAutoLocked,
+      outlinePending: $('btnTrace').classList.contains('pending'), more: $('advancedDetails').open,
+    }));
+  } catch (e) { /* storage is off or full: the page works without it */ }
+}
+for (const id of KEPT_IDS) for (const ev of ['input', 'change']) $(id).addEventListener(ev, keepSettings);
+$('advancedDetails').addEventListener('toggle', keepSettings);
+
+// Where on the page this tab was. The browser would put it back too early, while
+// the page is still filling up.
+history.scrollRestoration = 'manual';
+for (const [on, ev] of [[document, 'visibilitychange'], [window, 'pagehide']]) {
+  on.addEventListener(ev, () => {
+    try { if (!paused) sessionStorage.setItem(KEEP, window.scrollY); } catch (e) { /* storage is off */ }
+  });
+}
+
+// Run `use` on the saved files. Gives back the requests it made, finished.
+async function openFiles(use) {
+  const db = await new Promise((resolve, reject) => {
+    const open = indexedDB.open(KEEP, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('files');
+    open.onsuccess = () => resolve(open.result);
+    open.onerror = () => reject(open.error);
+  });
+  try {
+    return await new Promise((resolve, reject) => {
+      const job = db.transaction('files', 'readwrite');
+      const requests = use(job.objectStore('files'));
+      job.oncomplete = () => resolve(requests);
+      job.onabort = () => reject(job.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+function eraseFiles() {
+  return new Promise((resolve) => {
+    const erase = indexedDB.deleteDatabase(KEEP);
+    erase.onsuccess = erase.onerror = erase.onblocked = resolve;
+  });
+}
+
+// One at a time, so an older save cannot land on top of a newer one. If one
+// fails, what is left is out of date, so that goes too.
+let lastTurn = Promise.resolve();
+function inTurn(work) {
+  lastTurn = lastTurn.then(work).catch(eraseFiles).catch(() => {});
+  return lastTurn;
+}
+
+function keepShape(entry) {
+  inTurn(async () => {
+    keepSettings();
+    const { file, ...source } = entry.source;
+    if (file && file.size > KEEP_MAX_BYTES) return eraseFiles();
+    const bytes = file && await file.arrayBuffer();
+    if (paused || current !== entry) return;
+    const { png_base64, ...data } = entry.data;   // the same picture as the file
+    await openFiles((files) => {
+      files.delete('cutter');   // it was made from the shape before
+      files.put({ source, data, traceKey: entry.traceKey, file: file && { name: file.name, type: file.type, bytes } }, 'shape');
+    });
+  });
+}
+
+function keepCutter(made) {
+  inTurn(async () => {
+    keepSettings();
+    const stl = await made.stl.arrayBuffer();
+    if (paused || cutter !== made) return;
+    const { file } = current.source;
+    if (file && file.size > KEEP_MAX_BYTES) return;   // no use without its shape
+    await openFiles((files) => {
+      if (stl.byteLength > KEEP_MAX_BYTES) files.delete('cutter');
+      else files.put({ ...made, stl }, 'cutter');
+    });
+  });
+}
+
+function restoreWork() {
+  return inTurn(async () => {
+    try {
+      const kept = JSON.parse(localStorage.getItem(KEEP));
+      if (!kept || Date.now() - kept.usedAt > KEEP_MS) {
+        localStorage.removeItem(KEEP);
+        await eraseFiles();
+      } else {
+        const [shape, made] = (await openFiles((files) => [files.get('shape'), files.get('cutter')])).map((r) => r.result);
+        if (!step1Busy && !current) {   // unless a new one was picked already
+          await putBack(kept, shape, made);
+          const place = Number(sessionStorage.getItem(KEEP));
+          if (place) window.scrollTo({ top: place, behavior: 'instant' });
+        }
+      }
+    } catch (e) {
+      console.warn(e);
+      if (!step1Busy) clearCurrent();
+    }
+    paused = false;
+    if (current) keepSettings();   // it is in use, so its week starts again
+  });
+}
+
+async function putBack(kept, shape, made) {
+  if (shape) {
+    const { source, data, traceKey, file } = shape;
+    if (file) source.file = new File([file.bytes], file.name, { type: file.type });
+    setCurrent({ source, data, trace: data.trace, svg: data.svg || '', traceKey, restored: true });
+    if (file) setDzFile(source.kind === 'stl' ? 'dzStlFile' : 'dzPngFile', `✓ ${file.name}`);
+    setPill(1, 'Done ✓', 'ok');
+  }
+  if (TABS[kept.mode]) setMode(kept.mode);
+  $('width').max = kept.widthMax;
+  for (const id of KEPT_IDS) {
+    if (!(id in kept.values)) continue;
+    const el = $(id), box = el.type === 'checkbox';
+    el[box ? 'checked' : 'value'] = kept.values[id];
+    el.dispatchEvent(new Event(box ? 'change' : 'input'));   // updates the number beside it
+  }
+  ({ borderChosen, stlWidthAutoLocked } = kept);
+  if (kept.outlinePending) markTraceDirty();
+  else clearTraceDirty();
+  $('advancedDetails').open = kept.more;
+  if (!shape) return;
+  if (!made) {
+    if (shape.source.kind === 'stl') showInViewer(current.source.file, true);
+    return;
+  }
+  cutter = { ...made, stl: new Blob([made.stl], { type: 'model/stl' }) };
+  $('sizeSummary').textContent = made.size;
+  setHoleNote(made.info);
+  setPill(3, 'Done ✓', 'ok');
+  showInViewer(cutter.stl, false);
+  const gridChanged = current.source.kind === 'grid' && !sameGridSpec(gridSpecFromInputs(), current.source.spec);
+  if (await buildDownloads(cutter) && (gridChanged || stlSettingsKey() !== made.stlKey)) markStlDirty();
+}
+
+$('btnStartOver').addEventListener('click', async () => {
+  paused = true;   // so nothing is saved again on the way out
+  try { localStorage.removeItem(KEEP); sessionStorage.removeItem(KEEP); } catch (e) { /* storage is off */ }
+  // Storage that never answers must not leave the button doing nothing.
+  await Promise.race([inTurn(eraseFiles), new Promise((resolve) => setTimeout(resolve, 2000))]);
+  location.replace(location.pathname + location.search);
+});
 
 /* ── Step 1: choose a shape ───────────────────────────────────────────── */
 function setDzFile(id, nameText) {
@@ -2015,6 +2197,8 @@ $('btnRun').addEventListener('click', () => withBusy($('btnRun'), async () => {
     cutter = { stl: blob, name, info, stlKey };
     setSizeSummary(info);
     setHoleNote(info);
+    cutter.size = $('sizeSummary').textContent;
+    keepCutter(cutter);
     if (!(await buildDownloads(cutter, built))) return;   // replaced while the ZIP was built
     showInViewer(blob, false);
     setPill(3, 'Done ✓', 'ok');
@@ -2326,7 +2510,7 @@ async function loadStl(url, isSourceModel) {
       fitCameraToObject(stlMesh);
 
       $('viewerPlaceholder').style.display = 'none';
-      setViewerStale(false);
+      setViewerStale(!isSourceModel && stlStale);
       viewerShowsSource = isSourceModel;
       setTurning(turning);
     }, undefined, () => {
@@ -2336,6 +2520,8 @@ async function loadStl(url, isSourceModel) {
     status.textContent = 'Could not load the 3D preview. The download still works.';
   }
 }
+
+restoreWork();
 </script>
 </body>
 </html>
