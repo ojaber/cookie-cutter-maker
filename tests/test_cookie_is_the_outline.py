@@ -20,7 +20,7 @@ from cutter_pipeline.trace_meta import trace_result_to_dict
 
 UI = dict(
     wall_mm=1.4, total_h_mm=15.0, flange_h_mm=3.5, flange_out_mm=2.5, flange_corner_radius_mm=1.5,
-    bottom_wall_mm=0.45, cutting_wall_h_mm=2.0, cleanup_mm=0.0, tip_smooth_mm=0.6,
+    bottom_wall_mm=0.45, cutting_wall_h_mm=4.0, cleanup_mm=0.0, tip_smooth_mm=0.6,
 )
 
 

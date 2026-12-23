@@ -23,7 +23,7 @@ from cutter_pipeline.trace_outline import trace_png_to_polygon
 ROOT = Path(__file__).resolve().parent.parent
 UI = dict(
     target_width_mm=95.0, wall_mm=1.4, total_h_mm=15.0, flange_h_mm=3.5, flange_out_mm=2.5,
-    flange_corner_radius_mm=1.5, bottom_wall_mm=0.45, cutting_wall_h_mm=2.0,
+    flange_corner_radius_mm=1.5, bottom_wall_mm=0.45, cutting_wall_h_mm=4.0,
 )
 
 
@@ -87,7 +87,7 @@ def test_the_example_cutter_is_smooth_and_clean(tmp_path):
     mesh = trimesh.load(tmp_path / "d.stl")
     assert mesh.is_watertight and mesh.body_count == 1
     rings = {}
-    for z in (1.0, 3.7, 9.0, 14.0, 14.99):   # rim, brace, wall, slope, edge
+    for z in (1.0, 3.7, 9.0, 13.0, 14.99):   # rim, brace, wall, slope, edge
         found = mesh.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1]).discrete
         assert len(found) == 2, z   # the outside and the inside, and no slivers
         rings[z] = sorted((np.asarray(ring)[:, :2] for ring in found), key=lambda r: -Polygon(r).area)
@@ -96,7 +96,7 @@ def test_the_example_cutter_is_smooth_and_clean(tmp_path):
             assert _zigzags(ring) < 0.02, z
     # The brace and the cutting edge slope evenly out from the wall and into it.
     wall = Polygon(rings[9.0][0])
-    for z, offset in ((3.7, 0.3), (14.0, -0.475)):
+    for z, offset in ((3.7, 0.3), (13.0, -0.475)):
         want = wall.buffer(offset, join_style=1).exterior
         off = [want.distance(Point(p)) for p in rings[z][0]]
         assert np.quantile(off, 0.95) < 0.03 and max(off) < 0.2, z   # mm

@@ -10,7 +10,9 @@ from shapely.geometry.polygon import orient
 from cutter_pipeline.cutouts import HoleReport, hole_solids, usable_holes
 from cutter_pipeline.tapered_solid import polygons, tapered_solid
 
-MIN_BEVEL_TOP_WALL_MM = 0.45
+MIN_WALL_MM = 0.45
+# One line of a 0.25 mm nozzle. A 0.4 mm one prints it as about 0.4.
+MIN_EDGE_MM = 0.25
 # How far the brace on the rim runs on into the wall, so the two become one.
 _OVERLAP_MM = 0.2
 # The narrowest space outside the cookie worth keeping open.
@@ -136,7 +138,7 @@ def polygon_to_cookie_cutter_stl(
     w = maxx - minx
     if w <= 0:
         raise ValueError("Invalid polygon bounds")
-    wall_mm = max(wall_mm, MIN_BEVEL_TOP_WALL_MM)
+    wall_mm = max(wall_mm, MIN_WALL_MM)
     # A flange taller than the cutter would float above the walls.
     flange_h_mm = max(0.0, min(flange_h_mm, total_h_mm))
     scale = target_width_mm / w
@@ -164,7 +166,7 @@ def polygon_to_cookie_cutter_stl(
 
     bevel_h_mm = max(0.0, min(bevel_h_mm, total_h_mm))
     # Keep cutter tips from becoming unprintably thin/brittle.
-    target_top_wall = min(max(bevel_top_wall_mm, MIN_BEVEL_TOP_WALL_MM), wall_mm)
+    target_top_wall = min(max(bevel_top_wall_mm, MIN_EDGE_MM), wall_mm)
 
     # The side facing the cookie is one straight cut from top to bottom. All
     # the shaping happens on the outside.

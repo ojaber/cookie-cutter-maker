@@ -5,7 +5,9 @@ import { PictureError } from './errors.js';
 import { box, largest, MITRE, polygon, union } from './geometry.js';
 import { combine, taperedSolid } from './solids.js';
 
-const MIN_EDGE = 0.45;
+export const MIN_WALL = 0.45;
+// One line of a 0.25 mm nozzle. A 0.4 mm one prints it as about 0.4.
+export const MIN_EDGE = 0.25;
 // How far the brace on the rim runs on into the wall, so the two become one.
 const OVERLAP = 0.2;
 // The narrowest space outside the cookie worth keeping open.
@@ -104,7 +106,7 @@ export function outlineCutter(outline, s) {
   const shape = outline.buffer(0), totalH = s.total_h_mm;
   if (shape.isEmpty) throw new PictureError('Empty polygon');
   const [x0, , x1] = shape.bounds;
-  const wallMm = Math.max(s.wall_mm, MIN_EDGE), rimH = Math.max(0, Math.min(s.flange_h_mm, totalH));
+  const wallMm = Math.max(s.wall_mm, MIN_WALL), rimH = Math.max(0, Math.min(s.flange_h_mm, totalH));
   const scale = s.width_mm / (x1 - x0), tidy = Math.max(s.cleanup_mm, s.tip_smooth_mm);
   const toMm = (ring) => fillTightCorners(polygon(ring.xy.map((v) => v * scale)).buffer(0), tidy);
 

@@ -87,12 +87,12 @@ def test_taper_top_wall_has_minimum_guard(tmp_path: Path) -> None:
         drop_holes=True,
         min_component_area_mm2=1.0,
         bevel_h_mm=2.0,
-        bevel_top_wall_mm=0.2,  # Should clamp up to 0.45mm minimum.
+        bevel_top_wall_mm=0.1,  # Should clamp up to 0.25mm minimum.
     )
 
     mesh = trimesh.load(out_path, force="mesh")
     min_top_wall = _min_top_wall_mm(mesh)
-    assert min_top_wall >= 0.43, f"Top wall guard failed, got {min_top_wall:.3f}mm"
+    assert 0.23 <= min_top_wall <= 0.27, f"Top wall guard failed, got {min_top_wall:.3f}mm"
 
 
 def test_flange_corner_radius_rounds_corners(tmp_path: Path) -> None:
@@ -158,7 +158,7 @@ def test_wall_thickness_has_minimum_guard(tmp_path: Path) -> None:
         drop_holes=True,
         min_component_area_mm2=1.0,
         bevel_h_mm=2.0,
-        bevel_top_wall_mm=0.2,
+        bevel_top_wall_mm=0.45,
     )
 
     mesh = trimesh.load(out_path, force="mesh")

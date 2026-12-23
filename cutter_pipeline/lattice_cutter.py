@@ -10,8 +10,8 @@ from shapely.ops import unary_union
 
 from cutter_pipeline.lattice_extractor import LatticeGeometry
 from cutter_pipeline.layered_solid import Slab, mesh_from_slabs
+from cutter_pipeline.stl_cutter import MIN_EDGE_MM, MIN_WALL_MM
 
-MIN_WALL_MM = 0.45
 # One step per 0.5 mm up to the web app's tallest edge, 20 mm. A taller edge
 # gets taller steps: they are too narrow to see in a print, and the mesh grows
 # with the square of their number.
@@ -110,7 +110,7 @@ def lattice_to_cookie_cutter_stl(
     )
     if use_taper:
         cutting_wall_h_mm = max(0.0, min(cutting_wall_h_mm, total_h_mm))
-        bottom_wall_mm = max(bottom_wall_mm, MIN_WALL_MM)
+        bottom_wall_mm = max(bottom_wall_mm, MIN_EDGE_MM)
 
     def _make_lattice_union(half_wall: float):
         polys = [

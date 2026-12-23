@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RUNNER = ROOT / "tests" / "engine_runner.mjs"
 CUTTER = dict(
     wall_mm=1.4, total_h_mm=15, flange_h_mm=3.5, flange_out_mm=2.5, flange_chamfer_mm=0.5, flange_all_lines=False,
-    flange_corner_radius_mm=1.5, bottom_wall_mm=0.45, cutting_wall_h_mm=2, cleanup_mm=0, tip_smooth_mm=0.6, mirror=False,
+    flange_corner_radius_mm=1.5, bottom_wall_mm=0.45, cutting_wall_h_mm=4, cleanup_mm=0, tip_smooth_mm=0.6, mirror=False,
 )
 TRACE = dict(
     threshold=200, simplify_epsilon=0.0002, smooth_radius=1.0, extraction_mode="auto", delta_e_threshold=28.0,
@@ -71,15 +71,15 @@ def both(tmp_path_factory):
     keep = {**CUTTER, "drop_holes": False}
     server, asked = {}, []
 
-    def add(name, trace, job):
+    def add(name, trace, job, **settings):
         stl = folder / f"{name}-server.stl"
         try:
             answer = trace(str(folder / f"{name}.svg"))
-            info = jobs.build_cutter_from_upload(json.dumps(answer["trace"]).encode(), str(stl), 95, dict(keep))
+            info = jobs.build_cutter_from_upload(json.dumps(answer["trace"]).encode(), str(stl), 95, {**keep, **settings})
             server[name] = {"answer": answer, "info": info, "stl": stl}
         except ValueError as e:
             server[name] = {"error": str(e)}
-        asked.append({**job, "cutter": {**CUTTER, "width_mm": 95, "keep_holes": True}, "stl": str(folder / f"{name}-browser.stl")})
+        asked.append({**job, "cutter": {**CUTTER, **settings, "width_mm": 95, "keep_holes": True}, "stl": str(folder / f"{name}-browser.stl")})
 
     for name in PICTURES:
         path = ROOT / "app" / "static" / "dino.png" if name == "dino" else _draw(name, folder)
@@ -97,6 +97,12 @@ def both(tmp_path_factory):
     word = json.loads((ROOT / "tests" / "assets" / "word_trace.json").read_text())
     add("lettering", lambda svg: {"trace": word}, {"kind": "traced", "input": {"trace": word}})
 
+    # The finest edge there is, as thin as the engines go.
+    fine = {"bottom_wall_mm": 0.1, "cutting_wall_h_mm": 8}
+    add("fine word", lambda svg: {"trace": word}, {"kind": "traced", "input": {"trace": word}}, **fine)
+    add("fine grid", lambda svg: jobs.trace_grid(3, 4, 30, 25, svg),
+        {"kind": "grid", "input": {"cols": 3, "rows": 4, "cell_w_mm": 30, "cell_h_mm": 25}}, **fine)
+
     (folder / "jobs.json").write_text(json.dumps(asked))
     subprocess.run(["node", str(RUNNER), str(folder / "jobs.json"), str(folder / "answers.json")], check=True, timeout=120)
     browser = dict(zip(server, json.loads((folder / "answers.json").read_text())))
@@ -105,7 +111,7 @@ def both(tmp_path_factory):
     return server, browser
 
 
-SHAPES = [p for p in PICTURES if p != "blank"] + ["ring", "numbers", "lettering"]
+SHAPES = [p for p in PICTURES if p != "blank"] + ["ring", "numbers", "lettering", "fine word", "fine grid"]
 
 
 @pytest.mark.parametrize("name", SHAPES)
