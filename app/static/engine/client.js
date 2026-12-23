@@ -3,15 +3,16 @@
 
 let worker = null, last = 0;
 // Outlines need one library ("flat"), and cutters a second one ("solid").
-let loaded = {};
+let loaded = {}, parts = 0;
 const jobs = new Map();
 
 function start() {
   worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   const tell = {};
+  parts = 0;
   for (const part of ['flat', 'solid']) loaded[part] = new Promise((resolve) => { tell[part] = resolve; });
   worker.onmessage = ({ data }) => {
-    if (data.part) { tell[data.part](data.ok); return; }
+    if (data.part) { parts++; tell[data.part](data.ok); return; }
     const job = jobs.get(data.id);
     if (!job) return;
     jobs.delete(data.id);
@@ -111,5 +112,14 @@ export async function handles(url) {
 }
 
 export const post = (url, form) => answers[url](form);
+
+// A phone short of memory drops the biggest background pages first, so hand
+// back the engine's while nobody is looking.
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { if (!worker) start(); return; }
+  if (!worker || parts < 2 || jobs.size) return;
+  worker.terminate();
+  worker = null;
+});
 
 start();
