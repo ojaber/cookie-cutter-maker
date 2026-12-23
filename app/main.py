@@ -412,7 +412,8 @@ FRAME_ANCESTORS = os.environ.get("FRAME_ANCESTORS", "").strip() or "'self'"
 # /redoc) loads its bundle from jsdelivr, so those paths skip the CSP only.
 _CSP = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline' https://unpkg.com; "
+    # wasm: the engine that makes the shapes in the browser is WebAssembly.
+    "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://unpkg.com; "
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: blob:; "
     # blob: lets the 3D viewer read the STL the browser is holding.

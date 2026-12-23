@@ -987,10 +987,9 @@ function unlockSteps() {
   }
 }
 
-/* ── Server features ──────────────────────────────────────────────────── */
-fetch('/features').then((r) => r.json()).then((f) => {
-  $('tabPrompt').hidden = !f.image_generation;
-}).catch(() => {});
+/* ── What this copy of the site can do ────────────────────────────────── */
+const features = fetch('/features').then((r) => r.json()).catch(() => ({}));
+features.then((f) => { $('tabPrompt').hidden = !f.image_generation; });
 
 /* ── Range bindings ───────────────────────────────────────────────────── */
 function bindRange(id, outId, fmt = (v) => v) {
@@ -1556,6 +1555,14 @@ function setHoleNote(info) {
 // a small instance — keep the client timeout generous.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Shapes are made by the server, or by the browser where the site says so.
+// There the server takes over if the browser can't. To compare the two, end
+// the address in "?engine=server" or "?engine=browser".
+const engine = features.then((f) => {
+  const wanted = new URLSearchParams(location.search).get('engine') || f.engine;
+  return wanted === 'browser' ? import('/static/engine/client.js') : null;
+}).catch(() => null);
+
 async function postFormOnce(url, formData, timeoutMs, as) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -1569,7 +1576,7 @@ async function postFormOnce(url, formData, timeoutMs, as) {
     }
     const text = await res.text();
     let data;
-    try { data = JSON.parse(text); } catch (e) { data = { detail: text }; }
+    try { data = JSON.parse(text); } catch (e) { data = { detail: /^\s*</.test(text) ? 'Something went wrong. Please try again.' : text }; }
     if (res.ok) return data;
     let msg = data.detail || 'Request failed';
     if (Array.isArray(msg)) msg = msg.map((d) => d.msg || JSON.stringify(d)).join('; ');
@@ -1618,6 +1625,8 @@ async function waitForServer(maxMs = 90000) {
 // on the health check and not on re-sending the job: if this very file is what
 // brought the server down, posting it over and over keeps it down for everyone.
 async function postForm(url, formData, { timeoutMs = 180000, onWaking, as = 'json' } = {}) {
+  const local = await engine;
+  if (local && await local.handles(url)) return local.post(url, formData);
   const busyDelays = [1500, 4000, 8000];
   const maxResends = 2;
   let busy = 0, resends = 0;

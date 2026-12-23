@@ -1,0 +1,48 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "true",
+  "buildCommand": "mkdir -p site/static && cp -r app/static/. site/static/ && cp app/static/index.html site/ && echo '{\"engine\": \"browser\"}' > site/features",
+  "outputDirectory": "site",
+  "rewrites": [
+    {
+      "source": "/trace/:step",
+      "destination": "https://cookie-cutter-maker.onrender.com/trace/:step"
+    },
+    {
+      "source": "/stl/generate",
+      "destination": "https://cookie-cutter-maker.onrender.com/stl/generate"
+    },
+    {
+      "source": "/healthz",
+      "destination": "https://cookie-cutter-maker.onrender.com/healthz"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://unpkg.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=()"
+        }
+      ]
+    }
+  ]
+}
