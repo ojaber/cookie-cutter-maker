@@ -25,10 +25,11 @@ def _ids_in(name: str) -> set[str]:
 
 
 def _controls() -> set[str]:
-    """Every input, select and textarea, apart from the file pickers."""
+    """Every input, select and textarea, apart from two kinds. A browser does not
+    let a page fill in a file picker, so the file is kept itself. The number
+    beside a slider comes back with the slider."""
     tags = re.findall(r"<(?:input|select|textarea)\b[^>]*>", SOURCE)
-    # A browser does not let a page fill in a file picker. The file is kept itself.
-    return {re.search(r'id="(\w+)"', tag).group(1) for tag in tags if 'type="file"' not in tag}
+    return {re.search(r'id="(\w+)"', tag).group(1) for tag in tags if not re.search(r'type="file"|class="val"', tag)}
 
 
 def test_every_control_is_kept():

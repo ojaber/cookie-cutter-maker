@@ -278,14 +278,20 @@
       font-variant-numeric: tabular-nums; font-size: 12.5px; font-weight: 700; color: var(--text);
       background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px; padding: 1px 8px;
     }
+    /* The ones you can type in look like it. */
+    input[type="text"].val {
+      width: 4.5ch; box-sizing: content-box; padding: 2px 4px; border-color: var(--border-strong); border-radius: 7px;
+      background: var(--surface); font-size: 12.5px; font-weight: 700; text-align: center;
+    }
+    #sizeNote { margin-top: 4px; }
     .unit { font-size: 11.5px; color: var(--text-3); font-weight: 600; }
-    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .field-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
     /* Both columns start at the same y: the row supplies the spacing, so the
        second .field must not also inherit the stacking margin. */
     .field-row > .field { margin-top: 0; }
     /* Reserve two lines of label height so a wrapped label ("Edge thickness")
        doesn't push its slider below the neighbouring one. */
-    .field-row .field-head { min-height: 2.9em; }
+    .field-row .field-head { min-height: 2.9em; gap: 4px; }
     @media (max-width: 560px) {
       .field-row { grid-template-columns: 1fr; gap: 0; }
       .field-row > .field { margin-top: 14px; }
@@ -508,9 +514,11 @@
     @media (pointer: coarse) {
       /* Stop iOS auto-zooming on focus. */
       input[type="text"], input[type="number"], textarea, select { font-size: 16px; min-height: 44px; }
+      input[type="text"].val { font-size: 16px; min-height: 32px; }
 
       /* Keep the slider track slim but make the whole strip grabbable. */
       input[type="range"] { height: 44px; }
+      #sizeNote { margin-top: -6px; }
 
       .tab { min-height: 44px; }
       .mouse-only { display: none; }
@@ -778,27 +786,27 @@
             <div class="field-head">
               <label for="width"><span id="widthLabel">Cookie width</span></label>
               <span class="spacer"></span>
-              <output class="val" id="widthVal" for="width">95</output>
+              <input class="val" id="widthVal" type="text" inputmode="decimal" autocomplete="off" />
               <span class="unit">mm</span>
             </div>
-            <input id="width" type="range" min="40" max="600" value="95" step="1"/>
-            <p class="micro" id="gridHeightNote" hidden style="margin-top:5px;"></p>
+            <input id="width" type="range" min="25" max="250" value="90" step="1"/>
+            <p class="micro" id="sizeNote"></p>
           </div>
           <div class="field">
             <div class="field-head">
               <label for="height">Height</label>
               <span class="spacer"></span>
-              <output class="val" id="heightVal" for="height">15</output>
+              <input class="val" id="heightVal" type="text" inputmode="decimal" autocomplete="off" />
               <span class="unit">mm</span>
             </div>
-            <input id="height" type="range" min="10" max="300" value="15" step="1"/>
+            <input id="height" type="range" min="10" max="50" value="15" step="1"/>
           </div>
           <div class="field">
             <div class="field-head">
               <label for="wall">Wall thickness</label>
               <span class="tip" tabindex="0" data-tip="1.4 mm suits most printers.">?</span>
               <span class="spacer"></span>
-              <output class="val" id="wallVal" for="wall">1.4</output>
+              <input class="val" id="wallVal" type="text" inputmode="decimal" autocomplete="off" />
               <span class="unit">mm</span>
             </div>
             <input id="wall" type="range" min="0.8" max="2.0" value="1.4" step="0.1"/>
@@ -814,19 +822,19 @@
                     <label for="bottomWall">Edge thickness</label>
                     <span class="tip" tabindex="0" data-tip="Thinner cuts cleaner but breaks more easily.">?</span>
                     <span class="spacer"></span>
-                    <output class="val" id="bottomWallVal" for="bottomWall">0.45</output>
+                    <input class="val" id="bottomWallVal" type="text" inputmode="decimal" autocomplete="off" />
                     <span class="unit">mm</span>
                   </div>
-                  <input id="bottomWall" type="range" min="0.45" max="2.0" value="0.45" step="0.05"/>
+                  <input id="bottomWall" type="range" min="0.25" max="1" value="0.45" step="0.05"/>
                 </div>
                 <div class="field">
                   <div class="field-head">
                     <label for="cuttingWallH">Edge height</label>
                     <span class="spacer"></span>
-                    <output class="val" id="cuttingWallHVal" for="cuttingWallH">2</output>
+                    <input class="val" id="cuttingWallHVal" type="text" inputmode="decimal" autocomplete="off" />
                     <span class="unit">mm</span>
                   </div>
-                  <input id="cuttingWallH" type="range" min="0.5" max="20" value="2" step="0.5"/>
+                  <input id="cuttingWallH" type="range" min="1" max="8" value="4" step="0.5"/>
                 </div>
               </div>
 
@@ -836,19 +844,19 @@
                   <div class="field-head">
                     <label for="flangeH">Rim height</label>
                     <span class="spacer"></span>
-                    <output class="val" id="flangeHVal" for="flangeH">3.5</output>
+                    <input class="val" id="flangeHVal" type="text" inputmode="decimal" autocomplete="off" />
                     <span class="unit">mm</span>
                   </div>
-                  <input id="flangeH" type="range" min="3" max="14" value="3.5" step="0.1"/>
+                  <input id="flangeH" type="range" min="2" max="6" value="3.5" step="0.1"/>
                 </div>
                 <div class="field">
                   <div class="field-head">
                     <label for="flangeOut">Rim width</label>
                     <span class="spacer"></span>
-                    <output class="val" id="flangeOutVal" for="flangeOut">2.5</output>
+                    <input class="val" id="flangeOutVal" type="text" inputmode="decimal" autocomplete="off" />
                     <span class="unit">mm</span>
                   </div>
-                  <input id="flangeOut" type="range" min="0" max="12" value="2.5" step="0.5"/>
+                  <input id="flangeOut" type="range" min="0" max="6" value="2.5" step="0.5"/>
                 </div>
               </div>
               <div class="field-row">
@@ -857,19 +865,19 @@
                     <label for="flangeChamfer">Chamfer</label>
                     <span class="tip" tabindex="0" data-tip="A slope that strengthens the rim.">?</span>
                     <span class="spacer"></span>
-                    <output class="val" id="flangeChamferVal" for="flangeChamfer">0.50</output>
+                    <input class="val" id="flangeChamferVal" type="text" inputmode="decimal" autocomplete="off" />
                     <span class="unit">mm</span>
                   </div>
                   <input id="flangeChamfer" type="range" min="0" max="3" value="0.5" step="0.25"/>
                 </div>
-                <div class="field">
+                <div class="field" id="cornerRadiusGroup" hidden>
                   <div class="field-head">
                     <label for="flangeCornerRadius">Corner radius</label>
                     <span class="spacer"></span>
-                    <output class="val" id="flangeCornerRadiusVal" for="flangeCornerRadius">1.5</output>
+                    <input class="val" id="flangeCornerRadiusVal" type="text" inputmode="decimal" autocomplete="off" />
                     <span class="unit">mm</span>
                   </div>
-                  <input id="flangeCornerRadius" type="range" min="0" max="10" value="1.5" step="0.5"/>
+                  <input id="flangeCornerRadius" type="range" min="0" max="5" value="1.5" step="0.5"/>
                 </div>
               </div>
               <div class="check-row" id="flangeAllLinesGroup" hidden>
@@ -883,7 +891,7 @@
                 <div class="field-head">
                   <label for="tipSmooth">Smooth corners</label>
                   <span class="spacer"></span>
-                  <output class="val" id="tipSmoothVal" for="tipSmooth">0.6</output>
+                  <input class="val" id="tipSmoothVal" type="text" inputmode="decimal" autocomplete="off" />
                   <span class="unit">mm</span>
                 </div>
                 <input id="tipSmooth" type="range" min="0" max="2" value="0.6" step="0.1"/>
@@ -1017,11 +1025,28 @@ features.then((f) => {
 });
 
 /* ── Range bindings ───────────────────────────────────────────────────── */
+const showNumber = {};   // by slider: puts its number in the box beside it
 function bindRange(id, outId, fmt = (v) => v) {
-  const el = $(id), out = $(outId);
-  const upd = () => { out.textContent = fmt(el.value); };
+  const el = $(id), out = $(outId), typed = out.tagName === 'INPUT';
+  const upd = showNumber[id] = () => { out[typed ? 'value' : 'textContent'] = fmt(el.value); };
   el.addEventListener('input', upd);
   upd();
+  if (!typed) return;
+  const name = el.labels[0];
+  if (!name.id) name.id = `${id}Name`;
+  out.setAttribute('aria-labelledby', name.id);
+  out.addEventListener('focus', () => out.select());
+  out.addEventListener('change', () => {
+    const number = parseFloat(out.value.replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[,٫]/, '.'));
+    const before = el.value;
+    if (Number.isFinite(number)) el.value = number;   // the slider keeps it within its limits
+    if (el.value !== before) el.dispatchEvent(new Event('input', { bubbles: true }));
+    upd();
+  });
+}
+function setSlider(id, value) {
+  $(id).value = value;
+  showNumber[id]();
 }
 bindRange('width', 'widthVal');
 bindRange('wall', 'wallVal', (v) => Number(v).toFixed(1));
@@ -1031,15 +1056,19 @@ bindRange('flangeOut', 'flangeOutVal');
 bindRange('flangeChamfer', 'flangeChamferVal', (v) => Number(v).toFixed(2));
 bindRange('flangeCornerRadius', 'flangeCornerRadiusVal', (v) => Number(v).toFixed(1));
 bindRange('bottomWall', 'bottomWallVal', (v) => Number(v).toFixed(2));
-// The edge cannot be thicker than the wall it is the tip of. Lowering the limit
-// makes the browser lower the value with it.
-function limitEdgeToWall() {
-  const edge = $('bottomWall');
-  edge.max = $('wall').value;
-  $('bottomWallVal').textContent = Number(edge.value).toFixed(2);
+// Lowering a limit makes the browser lower the value with it.
+function limit(id, max) {
+  $(id).max = Math.max(max, $(id).min);
+  showNumber[id]();
 }
-$('wall').addEventListener('input', limitEdgeToWall);
-limitEdgeToWall();
+// The edge cannot be thicker than the wall it is the tip of.
+const limitEdge = () => limit('bottomWall', Math.min(1, $('wall').value));
+// Above the rim and its chamfer there has to be enough wall to go through the dough.
+const limitRim = () => limit('flangeH', Math.min(6, $('height').value - $('flangeChamfer').value - 6));
+$('wall').addEventListener('input', limitEdge);
+for (const id of ['height', 'flangeChamfer']) $(id).addEventListener('input', limitRim);
+limitEdge();
+limitRim();
 bindRange('cuttingWallH', 'cuttingWallHVal');
 bindRange('thr', 'thrVal');
 bindRange('simp', 'simpVal');
@@ -1048,12 +1077,12 @@ bindRange('tipSmooth', 'tipSmoothVal', (v) => Number(v).toFixed(1));
 
 // The slider holds a share of the cookie's longer side, so the border grows and
 // shrinks with the cookie. People think in millimetres, so show those.
-let cookieSides = 1;        // longer side / width
+let cookieRatio = 1;        // height / width
 let borderChosen = false;   // until it is, the server picks one that fits the picture
 function showBorder() {
-  $('borderVal').textContent = ($('border').value / 100 * $('width').value * cookieSides).toFixed(1);
+  $('borderVal').textContent = ($('border').value / 100 * $('width').value * Math.max(1, cookieRatio)).toFixed(1);
 }
-$('width').addEventListener('input', showBorder);
+$('width').addEventListener('input', () => { widthChosen = true; showSize(); });
 $('border').addEventListener('input', () => { borderChosen = true; showBorder(); });
 
 /* ── Tabs ─────────────────────────────────────────────────────────────── */
@@ -1066,7 +1095,6 @@ const TABS = {
 };
 let mode = 'png';
 let step1Busy = false;
-let stlWidthAutoLocked = false;
 let gridSpecSize = null;      // {w, h} exact mm when the job came from the Grid Builder
 let hasScrolledToStep2 = false;
 
@@ -1082,7 +1110,6 @@ function setMode(m) {
   btn.hidden = !cta;
   if (cta) btn.textContent = cta;
   clearAlert('alert1');
-  if (m === 'stl') stlWidthAutoLocked = false;
   if (m === 'grid') renderGridPreview();
   else if (m === 'text') renderText();
   else if (current) showSourcePreview();   // the grid or the text may have replaced it
@@ -1246,13 +1273,16 @@ function setPreviewPlaceholder(paneId, text) {
 }
 
 /* ── Topology / lattice UI state ──────────────────────────────────────── */
-function setLatticeUi(isLattice, cols, rows, heightMm) {
+let forGrid = false;
+function setLatticeUi(isLattice) {
   for (const id of ['shapeHead', 'tipSmoothGroup', 'keepHolesGroup']) $(id).hidden = isLattice;
-  $('flangeAllLinesGroup').hidden = !isLattice;
+  for (const id of ['flangeAllLinesGroup', 'cornerRadiusGroup']) $(id).hidden = !isLattice;
   $('widthLabel').textContent = isLattice ? 'Grid width' : 'Cookie width';
-  const note = $('gridHeightNote');
-  note.hidden = !(isLattice && heightMm);
-  note.textContent = note.hidden ? '' : `${heightMm.toFixed(1)} mm long`;
+  if (isLattice === forGrid) return;
+  forGrid = isLattice;
+  widthChosen = false;   // sizes set for a cookie are no good for a grid
+  setSlider('height', isLattice ? 30 : 15);   // brownies are thicker than cookie dough
+  limitRim();
 }
 
 function setTopologyBadge(data) {
@@ -1266,24 +1296,28 @@ function setGridHint(msg) {
   $('gridHint').textContent = msg ? `⚠ ${msg}` : '';
 }
 
-function applyDetectedStlWidth(data) {
-  const width = Number(data && data.source_width_mm);
-  if (!Number.isFinite(width) || width <= 0) return;
-  const widthEl = $('width');
-  const rounded = Math.max(40, Math.round(width));
-  const current = Number(widthEl.value || 0);
-  const currentMax = Number(widthEl.max || 300);
-  const nextMax = Math.max(currentMax, Math.ceil(rounded / 25) * 25);
-  if (nextMax !== currentMax) widthEl.max = String(nextMax);
-  if (!stlWidthAutoLocked || current === 95 || current === 0) {
-    widthEl.value = String(rounded);
-    $('widthVal').textContent = String(rounded);
-    showBorder();
-  }
+// The size to start with. A width somebody set themselves stays.
+const COOKIE_MM = 90;       // the longer side
+const WIDEST_MM = 250;
+let widthChosen = false;
+function setWidth(mm) {
+  $('width').max = Math.max(WIDEST_MM, Math.ceil(mm / 25) * 25);   // a 3D model can be bigger
+  setSlider('width', Math.round(mm));
 }
-$('width').addEventListener('input', () => {
-  if (mode === 'stl') stlWidthAutoLocked = true;
-});
+function applySize({ data, trace }) {
+  const span = (v) => v.reduce((a, b) => Math.max(a, b)) - v.reduce((a, b) => Math.min(a, b));
+  const ring = trace.polygon && trace.polygon.coordinates[0], grid = trace.lattice;
+  cookieRatio = 1;
+  if (ring && ring.length) cookieRatio = span(ring.map((p) => p[1])) / span(ring.map((p) => p[0]));
+  else if (grid) cookieRatio = span(grid.y_lines) / span(grid.x_lines);
+  if (!widthChosen) setWidth(Number(data.source_width_mm) || (grid ? 95 : COOKIE_MM / Math.max(1, cookieRatio)));
+  showSize();
+}
+function showSize() {
+  const width = Number($('width').value);
+  $('sizeNote').textContent = current ? `${width} × ${Math.round(width * cookieRatio)} mm` : '';
+  showBorder();
+}
 
 // Changing a step-2 control does nothing until "Update outline" is pressed.
 // Flag the button so that is obvious, and clear it once the trace is redone.
@@ -1377,8 +1411,7 @@ function applyTopologyResponse(data, sourceKind) {
   const gw = Number(data && data.grid_width_mm);
   const gh = Number(data && data.grid_height_mm);
   gridSpecSize = Number.isFinite(gw) && Number.isFinite(gh) && gw > 0 ? { w: gw, h: gh } : null;
-  setLatticeUi(isLattice, data && data.cols, data && data.rows, data && data.height_mm);
-  applyDetectedStlWidth(data);
+  setLatticeUi(isLattice);
   setTopologyBadge(data);
   setGridHint((data && data.grid_hint) || '');
   $('outlineTitle').textContent = isLattice ? 'Your grid' : 'Your cookie';
@@ -1930,9 +1963,6 @@ async function traceSource(source, alertRegion) {
 
 // Show the border the outline came back with.
 function applyBorder(entry) {
-  const ring = entry.trace.polygon && entry.trace.polygon.coordinates[0];
-  const span = (i) => { const v = ring.map((p) => p[i]); return v.reduce((a, b) => Math.max(a, b)) - v.reduce((a, b) => Math.min(a, b)); };
-  cookieSides = ring && ring.length ? Math.max(1, span(1) / span(0)) : 1;
   if (!borderChosen) $('border').value = entry.data.border || 0;
   showBorder();
 }
@@ -1944,6 +1974,7 @@ function setCurrent(entry) {
   cutter = null;
   buildDownloads(null);
   applyTopologyResponse(entry.data, entry.source.text ? 'text' : entry.source.kind);
+  applySize(entry);
   applyBorder(entry);
   showSourcePreview();
   showOutlinePreview();
@@ -1994,7 +2025,7 @@ function keepSettings() {
   for (const id of KEPT_IDS) values[id] = $(id).type === 'checkbox' ? $(id).checked : $(id).value;
   try {
     localStorage.setItem(KEEP, JSON.stringify({
-      usedAt: Date.now(), mode, values, widthMax: $('width').max, borderChosen, stlWidthAutoLocked,
+      usedAt: Date.now(), mode, values, borderChosen, widthChosen,
       outlinePending: $('btnTrace').classList.contains('pending'), more: $('advancedDetails').open,
     }));
   } catch (e) { /* storage is off or full: the page works without it */ }
@@ -2108,14 +2139,15 @@ async function putBack(kept, shape, made) {
     setPill(1, 'Done ✓', 'ok');
   }
   if (TABS[kept.mode]) setMode(kept.mode);
-  $('width').max = kept.widthMax;
+  setWidth(Number(kept.values.width));   // makes room for a big one
   for (const id of KEPT_IDS) {
     if (!(id in kept.values)) continue;
     const el = $(id), box = el.type === 'checkbox';
     el[box ? 'checked' : 'value'] = kept.values[id];
     el.dispatchEvent(new Event(box ? 'change' : 'input'));   // updates the number beside it
   }
-  ({ borderChosen, stlWidthAutoLocked } = kept);
+  borderChosen = kept.borderChosen;
+  widthChosen = kept.widthChosen !== false;
   if (kept.outlinePending) markTraceDirty();
   else clearTraceDirty();
   $('advancedDetails').open = kept.more;
@@ -2182,6 +2214,8 @@ async function runStep1(source = null) {
     setPreviewPlaceholder('svgPreview', 'Tracing…');
     if (source.kind === 'png') source = { ...source, file: await prepareImage(source.file) };
     borderChosen = false;
+    // A 3D model has a size of its own, which says nothing about a picture's.
+    if (source.kind === 'stl' || (current && current.source.kind === 'stl')) widthChosen = false;
     const entry = await traceSource(source, 'alert1');
     $('mirror').checked = false;   // chosen for the last shape, not this one
     setCurrent(entry);

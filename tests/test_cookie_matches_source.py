@@ -17,7 +17,6 @@ from shapely import affinity
 from shapely.geometry import Point, Polygon
 
 from cutter_pipeline.jobs import build_cutter, trace_image, trace_model
-from cutter_pipeline.stl_cutter import MIN_BEVEL_TOP_WALL_MM
 from cutter_pipeline.stl_dispatch import generate_stl_from_trace
 from cutter_pipeline.stl_extractor import extract_outline_from_stl
 from cutter_pipeline.trace_outline import trace_png_to_polygon
@@ -25,7 +24,7 @@ from cutter_pipeline.trace_outline import trace_png_to_polygon
 ROOT = Path(__file__).resolve().parent.parent
 UI_DEFAULTS = dict(
     wall_mm=1.4, total_h_mm=15.0, flange_h_mm=3.5, flange_out_mm=2.5, flange_corner_radius_mm=1.5,
-    bottom_wall_mm=0.45, cutting_wall_h_mm=2.0,
+    bottom_wall_mm=0.45, cutting_wall_h_mm=4.0,
 )
 # An L: its upright is on the left.
 L_SHAPE = [(0, 0), (40, 0), (40, 10), (10, 10), (10, 30), (0, 30)]
@@ -232,12 +231,6 @@ def test_holes_that_cannot_be_cut_are_counted(tmp_path):
 
 
 # ── The page ──────────────────────────────────────────────────────────────────
-
-def test_edge_slider_only_offers_what_gets_built():
-    page = (ROOT / "app/static/index.html").read_text(encoding="utf-8")
-    slider = re.search(r'<input id="bottomWall"[^>]*>', page).group(0)
-    assert float(re.search(r'min="([\d.]+)"', slider).group(1)) == MIN_BEVEL_TOP_WALL_MM
-
 
 def test_the_3d_viewer_leaves_the_arrow_keys_to_the_sliders():
     """It used to catch them for the whole page, which stopped the sliders

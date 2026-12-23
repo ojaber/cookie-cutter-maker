@@ -617,7 +617,7 @@ class CutterSettings:
 
     def __init__(
         self,
-        width_mm: float = Form(95.0),
+        width_mm: float = Form(90.0),
         wall_mm: float = Form(1.4),
         total_h_mm: float = Form(15.0),
         flange_h_mm: float = Form(3.5),
@@ -625,8 +625,8 @@ class CutterSettings:
         flange_chamfer_mm: float = Form(0.5),
         flange_all_lines: bool = Form(False),
         flange_corner_radius_mm: float = Form(1.5),
-        bottom_wall_mm: float = Form(0.45, description="Thickness of the cutting edge. Less than 0.45 is built as 0.45."),
-        cutting_wall_h_mm: float = Form(2.0),
+        bottom_wall_mm: float = Form(0.45, description="Thickness of the cutting edge. Less than 0.25 is built as 0.25."),
+        cutting_wall_h_mm: float = Form(4.0),
         cleanup_mm: float = Form(0.5),
         tip_smooth_mm: float = Form(0.6),
         keep_holes: bool = Form(False, description="Cut the holes in the shape out of the cookie too."),

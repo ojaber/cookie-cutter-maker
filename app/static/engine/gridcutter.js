@@ -1,11 +1,11 @@
 // A cutter for a grid: flat shapes stacked in layers. The same shape as
 // cutter_pipeline/lattice_cutter.py and layered_solid.py make.
 
-import { roundCorners } from './cutter.js';
+import { MIN_EDGE, MIN_WALL, roundCorners } from './cutter.js';
 import { PictureError } from './errors.js';
 import { box, line, MITRE, polygonize, union } from './geometry.js';
 
-const MIN_WALL = 0.45, MAX_TAPER_STEPS = 40;
+const MAX_TAPER_STEPS = 40;
 // Points are rounded to this, far below what a printer can show.
 const SNAP = 1e-4;
 
@@ -22,7 +22,7 @@ export function gridCutter(lattice, s) {
   const slabs = [];
   const add = (shape, z0, z1) => slabs.push({ shape, z0, z1 });
   if (s.bottom_wall_mm < wall) {
-    const taperH = Math.max(0, Math.min(s.cutting_wall_h_mm, totalH)), edge = Math.max(s.bottom_wall_mm, MIN_WALL);
+    const taperH = Math.max(0, Math.min(s.cutting_wall_h_mm, totalH)), edge = Math.max(s.bottom_wall_mm, MIN_EDGE);
     const full = totalH - taperH, steps = Math.min(Math.max(2, Math.ceil(taperH / 0.5)), MAX_TAPER_STEPS);
     add(web(wall / 2), 0, full);
     for (let i = 0; i < steps; i++) {

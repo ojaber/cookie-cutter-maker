@@ -46,7 +46,7 @@ def main():
         "--bevel-top-wall-mm",
         type=float,
         default=0.5,
-        help="Target wall thickness at the top of the taper (minimum enforced: 0.45mm)",
+        help="Target wall thickness at the top of the taper (minimum enforced: 0.25mm)",
     )
     p.add_argument("--cleanup-mm", type=float, default=0.5, help="Remove features smaller than this (0 disables)")
     p.add_argument("--keep-holes", action="store_true", help="Cut the holes in the shape out of the cookie too, instead of filling them")

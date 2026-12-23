@@ -46,8 +46,12 @@ one. **Start over** erases it, and so does opening the page after a week away.
 
 Three steps: pick a shape, check its outline, then set the size and make the
 cutter. Cookie width, height and wall thickness are in view. The cutting edge, rim and
-corner settings are under "More settings". Controls that do nothing for the
-shape at hand are hidden.
+corner settings are under "More settings". Slide them or type a number. Controls
+that do nothing for the shape at hand are hidden.
+
+A cookie starts at 90 mm along its longer side and 15 mm tall, and a grid at
+30 mm tall. The cutting edge starts at 0.45 mm, one line of a 0.4 mm nozzle. Below
+0.4 mm needs a finer nozzle.
 
 The width is the cookie's. The result shows the measured size of the finished
 cutter, which is a few millimetres larger because of the wall and rim. There is a light and a
