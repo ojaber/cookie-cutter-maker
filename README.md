@@ -52,7 +52,18 @@ Every setting is labelled in millimetres with a tooltip explaining what it does
 to the print. The result panel reports the real measured footprint of the
 finished mesh, not the number you asked for, because the grip rim makes the
 part a few millimetres larger than the outline. There is a light and a dark
-theme, and it works on a phone.
+theme, and it works on a phone. On a touch screen, tap the 3D preview to turn
+the model with a finger, and tap Done to go back to scrolling.
+
+The outline is drawn the way the cookie will come out, which is the way round
+your picture is. The cutter itself looks reversed, because it prints standing
+on its rim and is turned over to cut. Tick "Mirror left to right" to flip the
+cookie.
+
+A cutter is one piece, so a picture with several separate shapes gives a cutter
+for the biggest one, and says so. Holes in the shape are filled in unless you
+turn on "Keep holes", which adds a wall around each hole and flat bars across
+the grip side to hold it.
 
 ## Four ways to make a shape
 
@@ -72,7 +83,9 @@ clipboard.
 ### A 3D model
 
 Upload an STL and it is viewed from directly above and traced into a 2D
-outline, which then goes through the same path as a picture.
+outline, which then goes through the same path as a picture. The cookie matches
+that view. A finished cutter standing on its rim is recognised, and gives the
+same cookie as the original.
 
 ### A grid
 

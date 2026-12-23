@@ -617,12 +617,13 @@ class CutterSettings:
         flange_chamfer_mm: float = Form(0.5),
         flange_all_lines: bool = Form(False),
         flange_corner_radius_mm: float = Form(1.5),
-        bottom_wall_mm: float = Form(0.1),
+        bottom_wall_mm: float = Form(0.45, description="Thickness of the cutting edge. Less than 0.45 is built as 0.45."),
         cutting_wall_h_mm: float = Form(2.0),
         cleanup_mm: float = Form(0.5),
         tip_smooth_mm: float = Form(0.6),
-        keep_holes: bool = Form(False),
+        keep_holes: bool = Form(False, description="Cut the holes in the shape out of the cookie too."),
         min_component_area_mm2: float = Form(25.0),
+        mirror: bool = Form(False, description="Flip the cookie left to right. Off, it matches the source."),
     ):
         self.width_mm = width_mm
         self.shape = {
@@ -639,6 +640,7 @@ class CutterSettings:
             "tip_smooth_mm": tip_smooth_mm,
             "drop_holes": not keep_holes,
             "min_component_area_mm2": min_component_area_mm2,
+            "mirror": mirror,
         }
 
 

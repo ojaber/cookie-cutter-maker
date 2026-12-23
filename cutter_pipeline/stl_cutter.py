@@ -6,6 +6,8 @@ import trimesh
 from shapely.geometry import LineString, Polygon
 from shapely.geometry.polygon import orient
 
+from cutter_pipeline.cutouts import HoleReport, cutout_solid, usable_holes
+
 MIN_BEVEL_TOP_WALL_MM = 0.45
 
 
@@ -131,7 +133,9 @@ def polygon_to_cookie_cutter_stl(
     drop_holes: bool = True,
     min_component_area_mm2: float = 25.0,
     tip_smooth_mm: float = 0.6,
-) -> str:
+) -> HoleReport:
+    """Write the cutter to ``out_path``. Returns how many of the outline's
+    holes it cuts, which is none when ``drop_holes`` is set."""
     # Normalise orientation so exterior is CCW (helps keep triangle winding consistent)
     poly = orient(polygon.buffer(0), sign=1.0)
     if poly.is_empty:
@@ -146,18 +150,20 @@ def polygon_to_cookie_cutter_stl(
     flange_h_mm = max(0.0, min(flange_h_mm, total_h_mm))
     scale = target_width_mm / w
 
-    scaled = Polygon([(x * scale, y * scale) for x, y in poly.exterior.coords]).buffer(0)
-    if drop_holes:
-        scaled = Polygon(scaled.exterior)
-    if cleanup_mm > 0:
-        scaled = scaled.buffer(cleanup_mm, join_style=1, cap_style=2).buffer(
-            -cleanup_mm, join_style=1, cap_style=2
-        )
-    if tip_smooth_mm > 0:
-        # Smooth high-curvature tips so the inner offset doesn't collapse to nothing
-        scaled = scaled.buffer(tip_smooth_mm, join_style=1, cap_style=1).buffer(
-            -tip_smooth_mm, join_style=1, cap_style=1
-        )
+    def to_mm(ring) -> Polygon:
+        shape = Polygon([(x * scale, y * scale) for x, y in ring.coords]).buffer(0)
+        if cleanup_mm > 0:
+            shape = shape.buffer(cleanup_mm, join_style=1, cap_style=2).buffer(
+                -cleanup_mm, join_style=1, cap_style=2
+            )
+        if tip_smooth_mm > 0:
+            # Smooth high-curvature tips so the inner offset doesn't collapse to nothing
+            shape = shape.buffer(tip_smooth_mm, join_style=1, cap_style=1).buffer(
+                -tip_smooth_mm, join_style=1, cap_style=1
+            )
+        return shape
+
+    scaled = to_mm(poly.exterior)
     if scaled.geom_type == "MultiPolygon":
         parts = [g for g in scaled.geoms if g.area >= min_component_area_mm2]
         if not parts:
@@ -328,6 +334,19 @@ def polygon_to_cookie_cutter_stl(
         chamfer = _create_chamfer(scaled, flange_h_mm, chamfer_h, chamfer_out)
         if chamfer is not None:
             parts_to_join.append(chamfer)
+
+    wanted = [] if drop_holes else [h for h in map(to_mm, poly.interiors) if h.geom_type == "Polygon"]
+    holes = usable_holes(wanted, inner, wall_mm)
+    if holes:
+        parts_to_join.append(cutout_solid(
+            holes,
+            scaled.buffer(-wall_mm / 2),
+            wall_mm=wall_mm,
+            tip_mm=target_top_wall,
+            total_h_mm=total_h_mm,
+            taper_h_mm=bevel_h_mm,
+            bar_h_mm=flange_h_mm,
+        ))
     mesh = _union_solids(parts_to_join)
 
     # Fix normals and enforce outward-facing winding so slicers don't see the mesh inside-out
@@ -339,4 +358,4 @@ def polygon_to_cookie_cutter_stl(
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     mesh.export(str(out))
-    return str(out)
+    return HoleReport(kept=len(holes), left_out=0 if drop_holes else len(poly.interiors) - len(holes))

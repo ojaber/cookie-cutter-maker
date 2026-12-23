@@ -29,8 +29,10 @@
       this.screenSpacePanning = true;
       this.autoRotate = false;
       this.autoRotateSpeed = 2.0;
-      this.keys = { LEFT: "ArrowLeft", UP: "ArrowUp", RIGHT: "ArrowRight", BOTTOM: "ArrowDown" };
       this.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+      // Off, a finger only spins the model. A page that is being scrolled then
+      // does not tip it over on the way past.
+      this.touchTilt = true;
       this.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 
       const scope = this;
@@ -118,7 +120,6 @@
         scope.domElement.removeEventListener("wheel", onMouseWheel);
         scope.domElement.removeEventListener("pointermove", onPointerMove);
         scope.domElement.removeEventListener("pointerup", onPointerUp);
-        window.removeEventListener("keydown", onKeyDown);
       };
 
       function getAutoRotationAngle() {
@@ -224,31 +225,6 @@
         if (event.deltaY < 0) dollyIn(getZoomScale());
         else if (event.deltaY > 0) dollyOut(getZoomScale());
       }
-      function handleKeyDown(event) {
-        let needsUpdate = false;
-        switch (event.code) {
-          case scope.keys.UP:
-            pan(0, scope.keyPanSpeed);
-            needsUpdate = true;
-            break;
-          case scope.keys.BOTTOM:
-            pan(0, -scope.keyPanSpeed);
-            needsUpdate = true;
-            break;
-          case scope.keys.LEFT:
-            pan(scope.keyPanSpeed, 0);
-            needsUpdate = true;
-            break;
-          case scope.keys.RIGHT:
-            pan(-scope.keyPanSpeed, 0);
-            needsUpdate = true;
-            break;
-        }
-        if (needsUpdate) {
-          event.preventDefault();
-          scope.update();
-        }
-      }
       function handleTouchStartRotate(event) {
         rotateStart.set(event.touches[0].pageX, event.touches[0].pageY);
       }
@@ -269,7 +245,7 @@
         rotateEnd.set(event.touches[0].pageX, event.touches[0].pageY);
         rotateDelta.subVectors(rotateEnd, rotateStart).multiplyScalar(scope.rotateSpeed / scope.domElement.clientHeight);
         rotateLeft((2 * Math.PI * rotateDelta.x));
-        rotateUp((2 * Math.PI * rotateDelta.y));
+        if (scope.touchTilt) rotateUp((2 * Math.PI * rotateDelta.y));
         rotateStart.copy(rotateEnd);
       }
       function handleTouchMovePan(event) {
@@ -283,10 +259,10 @@
         const dy = event.touches[0].pageY - event.touches[1].pageY;
         const distance = Math.sqrt(dx * dx + dy * dy);
         dollyEnd.set(0, distance);
-        dollyDelta.subVectors(dollyEnd, dollyStart);
-        if (dollyDelta.y > 0) dollyOut(getZoomScale());
-        else if (dollyDelta.y < 0) dollyIn(getZoomScale());
+        // Follow the fingers: twice as far apart is twice as close.
+        if (dollyStart.y > 0 && distance > 0) dollyIn(Math.pow(distance / dollyStart.y, scope.zoomSpeed));
         dollyStart.copy(dollyEnd);
+        if (!scope.enablePan) return;
         const x = 0.5 * (event.touches[0].pageX + event.touches[1].pageX);
         const y = 0.5 * (event.touches[0].pageY + event.touches[1].pageY);
         panEnd.set(x, y);
@@ -370,10 +346,6 @@
         handleMouseWheel(event);
         scope.update();
       }
-      function onKeyDown(event) {
-        if (!scope.enabled || !scope.enablePan) return;
-        handleKeyDown(event);
-      }
       function onContextMenu(event) {
         event.preventDefault();
       }
@@ -381,10 +353,10 @@
       // Touch support. The handleTouch* helpers above already existed but
       // nothing called them, so the viewer was inert on phones. These
       // listeners are deliberately passive: they never call preventDefault,
-      // so the browser's own gesture handling always wins. Combined with
-      // `touch-action: pan-y` on the canvas that means a vertical swipe
-      // scrolls the page while a sideways drag rotates the model, and two
-      // fingers pinch to zoom.
+      // so the browser's own gesture handling always wins. What it takes for
+      // itself is up to `touch-action` on the canvas: with `pan-y` a vertical
+      // swipe scrolls the page and the rest comes here, with `none` all of it
+      // does.
       function onTouchStart(event) {
         if (!scope.enabled) return;
         switch (event.touches.length) {
@@ -433,7 +405,6 @@
       scope.domElement.addEventListener("touchmove", onTouchMove, { passive: true });
       scope.domElement.addEventListener("touchend", onTouchEnd, { passive: true });
       scope.domElement.addEventListener("touchcancel", onTouchEnd, { passive: true });
-      window.addEventListener("keydown", onKeyDown);
 
       this.update();
     }

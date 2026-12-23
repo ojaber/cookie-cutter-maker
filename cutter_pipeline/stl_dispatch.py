@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
+from shapely import affinity
 
 from cutter_pipeline.lattice_cutter import lattice_height_mm, lattice_to_cookie_cutter_stl
 from cutter_pipeline.stl_cutter import polygon_to_cookie_cutter_stl
@@ -36,6 +39,17 @@ def _footprint_mm(stl_path: str) -> dict:
         return {}
 
 
+def _mirrored(traced: TraceResult) -> TraceResult:
+    """The same shape flipped left to right."""
+    if traced.lattice is not None:
+        x0, _, x1, _ = traced.lattice.bounds
+        x_lines = [x0 + x1 - x for x in reversed(traced.lattice.x_lines)]
+        return replace(traced, lattice=replace(traced.lattice, x_lines=x_lines))
+    if traced.polygon is not None:
+        return replace(traced, polygon=affinity.scale(traced.polygon, xfact=-1, origin="center"))
+    return traced
+
+
 def generate_stl_from_trace(
     traced: TraceResult,
     stl_path: str,
@@ -56,7 +70,12 @@ def generate_stl_from_trace(
     tip_smooth_mm: float = 0.6,
     drop_holes: bool = True,
     min_component_area_mm2: float = 25.0,
+    mirror: bool = False,
 ) -> dict:
+    """Build the cutter. Its cookie comes out the way round the source looks,
+    or flipped left to right with ``mirror``."""
+    if mirror:
+        traced = _mirrored(traced)
     if traced.topology == "lattice":
         if traced.lattice is None:
             raise ValueError("Lattice topology selected but no lattice geometry was traced.")
@@ -84,7 +103,7 @@ def generate_stl_from_trace(
     if traced.polygon is None:
         raise ValueError("Single-shape topology selected but no polygon was traced.")
 
-    polygon_to_cookie_cutter_stl(
+    holes = polygon_to_cookie_cutter_stl(
         traced.polygon,
         stl_path,
         target_width_mm=target_width_mm,
@@ -103,4 +122,7 @@ def generate_stl_from_trace(
         drop_holes=drop_holes,
         min_component_area_mm2=min_component_area_mm2,
     )
-    return {"height_mm": None, "cols": None, "rows": None, **_footprint_mm(stl_path)}
+    meta = {"height_mm": None, "cols": None, "rows": None, **_footprint_mm(stl_path)}
+    if not drop_holes:
+        meta.update(holes_kept=holes.kept, holes_left_out=holes.left_out)
+    return meta
