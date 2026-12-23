@@ -78,9 +78,9 @@ A cutter only cuts round the outside. For the lines inside, like an eye, a door
 or the letters of a name, there is a stamp: a second piece that drops into the
 cutter and presses them in. The preview shows what it will press. Cut the
 cookie and leave the cutter there, drop the stamp in with the lines down, and
-press. Then lift off the cutter, and the stamp after it. The two files can go on the bed together and print in one go. Neither needs
-supports. The stamp looks backwards, so that the cookie does not. Photos, grids
-and 3D models get none.
+press. Then lift off the cutter, and the stamp after it. The two files can go on
+the bed together and print in one go. Neither needs supports. The stamp looks
+backwards, so that the cookie does not. Photos, grids and 3D models get none.
 
 Holes in the shape are filled in unless you turn on "Keep holes", which adds a
 wall around each hole and flat bars across the grip side to hold it.
