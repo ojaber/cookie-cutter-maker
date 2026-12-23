@@ -7,7 +7,7 @@
 numpy
 pillow
 scikit-image
-shapely
+shapely>=2.1
 trimesh
 manifold3d
 mapbox_earcut

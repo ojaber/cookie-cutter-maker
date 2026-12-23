@@ -201,7 +201,7 @@ Fly.io, Railway, a small VPS. Use the full `requirements.txt` and the
 | `SESSION_SECRET` | _(unset)_ | Signs login cookies when `ACCESS_PASSWORD` is set. Any long random string; setting it lets sessions survive restarts and replicas. |
 | `RATE_LIMIT_PER_MINUTE` | `20` | Heavy pipeline POSTs allowed per client IP per minute, HTTP 429 beyond that. `0` disables. |
 | `HEAVY_CONCURRENCY` | `2` | Trace and mesh jobs allowed at once. Extra requests queue briefly, then get HTTP 503. `0` disables. |
-| `JOB_MEMORY_MB` | `360`, or `0` with rembg on | Memory one job may allocate on top of the idle worker, HTTP 422 beyond that. The default fits a 512 MB instance running one job at a time; it handles 50 MP images and 40x40 grids, or about 30x30 with the grip rim on every line. Raise it if you have more RAM. `0` disables. Linux only. |
+| `JOB_MEMORY_MB` | `360`, or `0` with rembg on | Memory one job may allocate on top of the idle worker, HTTP 422 beyond that. The default fits a 512 MB instance running one job at a time; it handles 50 MP images and 40x40 grids, unless the cutting edge is also set much taller than usual. Raise it if you have more RAM. `0` disables. Linux only. |
 | `JOB_TIMEOUT_SECONDS` | `120` | How long one job may run before it is stopped, HTTP 422. |
 | `HEAVY_QUEUE_TIMEOUT_SECONDS` | `30` | How long a request waits for a free job slot before giving up with a 503. |
 | `FRAME_ANCESTORS` | `'self'` | CSP `frame-ancestors`, i.e. who may embed the app in an iframe. Set e.g. `'self' https://example.com` to allow embedding elsewhere. |

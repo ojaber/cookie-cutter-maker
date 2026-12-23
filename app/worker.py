@@ -124,8 +124,11 @@ def _worker_main(conn, job_memory_mb: int) -> None:
         except MemoryError:
             reply = ("memory", None)
         except Exception as exc:
-            _log.exception("Pipeline job %s failed", name)
-            reply = ("error", str(exc).strip() or exc.__class__.__name__)
+            if "bad_alloc" in str(exc):  # how shapely reports running out
+                reply = ("memory", None)
+            else:
+                _log.exception("Pipeline job %s failed", name)
+                reply = ("error", str(exc).strip() or exc.__class__.__name__)
         try:
             conn.send(reply)
         except OSError:
