@@ -8,7 +8,7 @@ from typing import Literal
 
 import numpy as np
 from PIL import Image, ImageFilter
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, MultiPolygon, Polygon
 from skimage import measure
 
 logger = logging.getLogger(__name__)
@@ -68,15 +68,23 @@ def _contour_to_polygon(
     simple = line.simplify(simplify_epsilon, preserve_topology=True)
     coords = list(simple.coords)
     poly = Polygon(coords).buffer(0)
+    if isinstance(poly, MultiPolygon):
+        poly = max(poly.geoms, key=lambda g: g.area)
     if poly.is_empty or not poly.is_valid:
         raise ValueError("Tracing produced invalid polygon.")
     return poly
 
 
-def _write_single_svg(coords: list[tuple[float, float]], svg_out_path: Path) -> str:
-    svg_path_d = _svg_from_coords(coords)
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1">
-  <g transform="translate(0,1) scale(1,-1)">
+def write_outline_svg(outline: Polygon, width: float, height: float, svg_out_path: Path) -> str:
+    """Draw the outline the way round the cookie will be.
+
+    A cutter prints standing on its rim and is turned over to cut, so a trace
+    is held mirrored. Showing it like that looks like a mistake, so the drawing
+    turns it back. ``width`` and ``height`` are the space the trace sits in.
+    """
+    svg_path_d = _svg_from_coords(list(outline.exterior.coords))
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width:.6f} {height:.6f}">
+  <g transform="translate({width:.6f},{height:.6f}) scale(-1,-1)">
     <path d="{svg_path_d}" fill="black"/>
   </g>
 </svg>
@@ -90,8 +98,8 @@ def _write_lattice_svg(lattice, w: float, h: float, svg_out_path: Path) -> str:
     norm = float(max(w, h))
 
     def norm_pt(col: float, row: float) -> tuple[float, float]:
-        # Match single-shape mirror/orientation conventions (col = image x, row = image y).
-        nx = (w - col) / norm
+        # The way round the cookie will be, like write_outline_svg.
+        nx = col / norm
         ny = (h - row) / norm
         return nx, ny
 
@@ -134,21 +142,81 @@ def _write_lattice_svg(lattice, w: float, h: float, svg_out_path: Path) -> str:
     return f"lattice:{lattice.cols}x{lattice.rows}"
 
 
+# Smaller than this share of the main shape is a speck, not something the
+# person drew and would miss.
+_MIN_SEPARATE_SHAPE = 0.02
+_MIN_HOLE = 0.0005
+_MAX_HOLES = 100
+
+
+def _doubled_signed_area(contour: np.ndarray) -> float:
+    rows, cols = contour[:, 0], contour[:, 1]
+    return float(np.dot(rows, np.roll(cols, -1)) - np.dot(cols, np.roll(rows, -1)))
+
+
+def sort_contours(contours: list[np.ndarray]) -> tuple[np.ndarray, list[np.ndarray], int]:
+    """Pick out the shape to cut: the biggest outline, the holes in it, and how
+    many other shapes stand apart from it."""
+    # find_contours runs one way round a shape and the other way round a hole.
+    areas = [_doubled_signed_area(c) for c in contours]
+    order = sorted(range(len(contours)), key=lambda i: -abs(areas[i]))
+    main = order[0]
+    holes: list[np.ndarray] = []
+    others: list[np.ndarray] = []
+    for i in order[1:]:
+        share = abs(areas[i] / areas[main]) if areas[main] else 0.0
+        is_hole = areas[i] * areas[main] < 0
+        if share < _MIN_HOLE:
+            break
+        # Contours never cross, so one point tells which side all of it is on.
+        point = contours[i][:1]
+        inside = measure.points_in_poly(point, contours[main])[0]
+        found = holes if inside else others
+        if is_hole != inside or len(found) >= _MAX_HOLES or (not inside and share < _MIN_SEPARATE_SHAPE):
+            continue
+        # Something drawn inside a hole, or inside another shape, is part of it.
+        if not any(measure.points_in_poly(point, c)[0] for c in found):
+            found.append(contours[i])
+    return contours[main], holes, len(others)
+
+
+def separate_shapes_warning(others: int) -> str:
+    if not others:
+        return ""
+    count = others + 1 if others < 10 else "many"
+    return (
+        f"Your picture has {count} separate shapes, and a cutter is one piece, so only the "
+        "biggest is used. Join them together in the picture, or make a cutter for each."
+    )
+
+
+def with_holes(outline: Polygon, holes: list[Polygon]) -> Polygon:
+    """``outline`` with every hole that lies clear of its edge and of the others."""
+    kept: list[Polygon] = []
+    for hole in holes:
+        if outline.contains_properly(hole) and all(hole.disjoint(k) for k in kept):
+            kept.append(hole)
+    return Polygon(outline.exterior, [k.exterior for k in kept])
+
+
 def _trace_single(
-    binary: np.ndarray,
+    contours: list[np.ndarray],
     w: int,
     h: int,
     simplify_epsilon: float,
     svg_out_path: Path,
-) -> tuple[Polygon, str]:
-    contours = measure.find_contours(binary.astype(float), 0.5)
-    if not contours:
-        raise ValueError("No contours found. Try adjusting threshold or extraction mode.")
-    contour = max(contours, key=lambda c: c.shape[0])
-    poly = _contour_to_polygon(contour, w, h, simplify_epsilon)
-    coords = list(poly.exterior.coords)
-    svg_path_d = _write_single_svg(coords, svg_out_path)
-    return poly, svg_path_d
+) -> tuple[Polygon, str, int]:
+    contour, hole_contours, others = sort_contours(contours)
+    outline = _contour_to_polygon(contour, w, h, simplify_epsilon)
+    holes = []
+    for hole in hole_contours:
+        try:
+            holes.append(_contour_to_polygon(hole, w, h, simplify_epsilon))
+        except ValueError:
+            continue   # too small to survive simplifying
+    norm = float(max(w, h))
+    svg_path_d = write_outline_svg(outline, w / norm, h / norm, svg_out_path)
+    return with_holes(outline, holes), svg_path_d, others
 
 
 # Tracing normalises coordinates to 0..1 and simplifies in that space, so
@@ -353,7 +421,8 @@ def trace_png(
                 extraction_warning=warning,
             )
 
-    poly, svg_path_d = _trace_single(binary, w, h, simplify_epsilon, svg_path)
+    poly, svg_path_d, others = _trace_single(contours, w, h, simplify_epsilon, svg_path)
+    warning = f"{warning} {separate_shapes_warning(others)}".strip()
     return TraceResult(
         polygon=poly,
         lattice=None,

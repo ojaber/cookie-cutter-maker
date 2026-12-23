@@ -69,18 +69,19 @@ def resolve_topology(requested: TopologyMode, binary: np.ndarray) -> Topology:
 
 
 def grid_hint(binary: np.ndarray, resolved: Topology) -> str | None:
-    """Suggest lattice mode when auto picked single but signals are strong."""
-    if resolved != "single":
+    """Suggest grid mode when a picture traced as one shape looks like a grid.
+
+    A grid is mostly its cells: several of about the same size that together
+    fill the outline. Any drawing with lines inside it has a few loops too, and
+    a button has holes of one size, but neither of those is a grid.
+    """
+    if resolved != "single" or ndimage.label(binary)[1] != 1:
         return None
-    stats = lattice_signals(binary)
-    # Suggest grid mode if: single connected component AND multiple contours
-    # Even if lattice extraction failed, the pattern suggests a grid
-    if stats["n_components"] == 1 and stats["contour_count"] >= 4:
-        cols = stats["lattice_cols"]
-        rows = stats["lattice_rows"]
-        if cols and rows:
-            return f"Detected a {cols}×{rows} cell grid — try Grid / lattice mode."
-        if stats["similar_loops"]:
-            return "Detected similar cell loops — try Grid / lattice mode."
-        return "Multiple contours detected — try Grid / lattice mode if this is a grid."
-    return None
+    boxes = sorted(_contour_bbox_area(c) for c in measure.find_contours(binary.astype(float), 0.5))
+    if not boxes or boxes[-1] <= 0:
+        return None
+    outline = boxes.pop()
+    cells = [b for b in boxes if b > 0.005 * outline]
+    if len(cells) < 3 or np.std(cells) > 0.3 * np.mean(cells) or sum(cells) < 0.6 * outline:
+        return None
+    return "This looks like a grid. If it is one, set Shape type to Grid."

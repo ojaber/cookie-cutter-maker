@@ -9,45 +9,20 @@ import shapely
 import trimesh
 from PIL import Image, ImageDraw
 from scipy import ndimage
+from shapely import affinity
 from shapely.geometry import LineString, MultiPolygon, Polygon
 from skimage import measure
 
 from cutter_pipeline.lattice_extractor import LatticeDetectionError, extract_lattice_from_mask
 from cutter_pipeline.topology import grid_hint
-from cutter_pipeline.trace_outline import TopologyParam, TraceResult, _write_lattice_svg
-
-
-def _polygon_svg_path(poly: Polygon) -> str:
-    parts: list[str] = []
-    ext = list(poly.exterior.coords)
-    if ext:
-        parts.append(f"M {ext[0][0]:.6f},{ext[0][1]:.6f} ")
-        for x, y in ext[1:]:
-            parts.append(f"L {x:.6f},{y:.6f} ")
-        parts.append("Z ")
-    for interior in poly.interiors:
-        coords = list(interior.coords)
-        if not coords:
-            continue
-        parts.append(f"M {coords[0][0]:.6f},{coords[0][1]:.6f} ")
-        for x, y in coords[1:]:
-            parts.append(f"L {x:.6f},{y:.6f} ")
-        parts.append("Z ")
-    return "".join(parts).strip()
-
-
-def _write_projected_svg(geom: Polygon | MultiPolygon, svg_out_path: Path) -> str:
-    polygons = list(geom.geoms) if isinstance(geom, MultiPolygon) else [geom]
-    d = " ".join(_polygon_svg_path(poly) for poly in polygons if not poly.is_empty)
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1">
-  <g transform="translate(0,1) scale(1,-1)">
-    <path d="{d}" fill="black" fill-rule="evenodd"/>
-  </g>
-</svg>
-'''
-    svg_out_path.parent.mkdir(parents=True, exist_ok=True)
-    svg_out_path.write_text(svg, encoding="utf-8")
-    return d
+from cutter_pipeline.trace_outline import (
+    TopologyParam,
+    TraceResult,
+    _write_lattice_svg,
+    separate_shapes_warning,
+    sort_contours,
+    write_outline_svg,
+)
 
 
 class _Projection:
@@ -67,12 +42,12 @@ class _Projection:
         self.binary = binary
         self.filled = filled
         self._w, self._h = width, height
-        self._sx, self._sy = span_x, span_y
+        self.span_x, self.span_y = span_x, span_y
 
     def to_norm(self, contour: np.ndarray) -> np.ndarray:
         rows, cols = contour[:, 0], contour[:, 1]
-        x = (cols - 1) / float(self._w - 3) * self._sx
-        y = (1.0 - (rows - 1) / float(self._h - 3)) * self._sy
+        x = (cols - 1) / float(self._w - 3) * self.span_x
+        y = (1.0 - (rows - 1) / float(self._h - 3)) * self.span_y
         return np.column_stack([x, y])
 
 
@@ -170,6 +145,23 @@ def _lattice_is_drawn(lattice, binary: np.ndarray, min_coverage: float = 0.8) ->
     return True
 
 
+def _is_cutter_on_its_rim(mesh: trimesh.Trimesh, proj: _Projection) -> bool:
+    """True for a cookie cutter standing the way it prints, rim down.
+
+    A cutter is turned over to cut, so seen from above it is the mirror image
+    of its cookie. A model of anything else already looks the way the cookie
+    should. A cutter is mostly empty from above, and its rim makes it widest at
+    the bottom.
+    """
+    if proj.binary.sum() > 0.6 * proj.filled.sum():
+        return False
+    z = mesh.vertices[:, 2]
+    margin = 0.02 * float(np.ptp(z))
+    bottom = np.ptp(mesh.vertices[z <= z.min() + margin][:, :2], axis=0)
+    top = np.ptp(mesh.vertices[z >= z.max() - margin][:, :2], axis=0)
+    return bool((bottom > 1.01 * top).all())
+
+
 def extract_outline_from_stl(
     stl_path: str,
     svg_out_path: str,
@@ -184,6 +176,10 @@ def extract_outline_from_stl(
 
     proj = _project_mesh(mesh)
     binary = proj.binary
+    # From here the raster shows the cookie, like a picture does.
+    is_cutter = _is_cutter_on_its_rim(mesh, proj)
+    if is_cutter:
+        binary = binary[:, ::-1]
     contours = measure.find_contours(binary.astype(float), 0.5)
     if not contours:
         raise ValueError("Could not extract a valid outline from the STL.")
@@ -243,7 +239,11 @@ def extract_outline_from_stl(
             poly = None
     if poly is None:
         poly = silhouette
-    svg_path_d = _write_projected_svg(poly, svg_path)
+    if not is_cutter:
+        # Traces are held the way the cutter prints, which is mirrored.
+        poly = affinity.scale(poly, xfact=-1, origin=(proj.span_x / 2, 0))
+    svg_path_d = write_outline_svg(poly, proj.span_x, proj.span_y, svg_path)
+    others = sort_contours(measure.find_contours(proj.filled.astype(float), 0.5))[2]
 
     return TraceResult(
         polygon=poly,
@@ -258,5 +258,5 @@ def extract_outline_from_stl(
         svg_path=svg_path_d,
         svg_file=str(svg_path),
         extraction_mode="stl",
-        extraction_warning="",
+        extraction_warning=separate_shapes_warning(others).replace("picture", "model"),
     )

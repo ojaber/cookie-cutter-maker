@@ -48,7 +48,8 @@ def main():
         help="Target wall thickness at the top of the taper (minimum enforced: 0.45mm)",
     )
     p.add_argument("--cleanup-mm", type=float, default=0.5, help="Remove features smaller than this (0 disables)")
-    p.add_argument("--keep-holes", action="store_true", help="Keep interior holes instead of filling them")
+    p.add_argument("--keep-holes", action="store_true", help="Cut the holes in the shape out of the cookie too, instead of filling them")
+    p.add_argument("--mirror", action="store_true", help="Flip the cookie left to right; by default it matches the source")
     p.add_argument("--min-component-area-mm2", type=float, default=25.0, help="Discard tiny disconnected islands below this area")
     p.add_argument("--threshold", type=int, default=200)
     p.add_argument("--simplify", type=float, default=0.0008)
@@ -103,6 +104,7 @@ def main():
         cleanup_mm=args.cleanup_mm,
         drop_holes=not args.keep_holes,
         min_component_area_mm2=args.min_component_area_mm2,
+        mirror=args.mirror,
     )
 
     print("Wrote:")

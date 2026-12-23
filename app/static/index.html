@@ -318,7 +318,8 @@
     }
     .tip:hover, .tip:focus-visible { color: var(--text); border-color: var(--text-3); background: var(--surface-2); }
     .tip::after {
-      content: attr(data-tip); position: absolute; bottom: calc(100% + 9px); left: 50%; transform: translateX(-50%);
+      content: attr(data-tip); position: absolute; bottom: calc(100% + 9px); left: 50%;
+      transform: translateX(calc(-50% + var(--tip-shift, 0px)));
       width: max-content; max-width: 250px; background: var(--text); color: var(--bg);
       border-radius: 9px; padding: 8px 11px; font-size: 12px; font-weight: 500; line-height: 1.45;
       box-shadow: var(--shadow-pop); opacity: 0; pointer-events: none; transition: opacity .12s ease; z-index: 30;
@@ -403,11 +404,22 @@
       background:
         radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--surface) 60%, var(--surface-2)), var(--surface-2));
     }
-    /* pan-y hands vertical swipes back to the page. Without it OrbitControls
-       swallows every touch, so a finger landing on the viewer while scrolling
-       spins the model instead — leaving the page stuck. Horizontal drags still
-       rotate. */
-    #stlCanvas { display: block; width: 100%; height: 100%; touch-action: pan-y; }
+    /* One finger cannot both scroll the page and turn the model. An up or down
+       swipe over the viewer scrolls the page, as it does anywhere else, until
+       the viewer is tapped. From then on every touch goes to the model. */
+    #stlCanvas {
+      display: block; width: 100%; height: 100%; touch-action: pan-y;
+      -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+    }
+    .viewer-wrap.turning { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft-border); }
+    .viewer-wrap.turning #stlCanvas { touch-action: none; }
+    .viewer-turn {
+      display: none; position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%);
+      min-height: 44px; padding: 0 20px; border-radius: 999px; cursor: pointer;
+      background: var(--surface); color: var(--text); border: 1px solid var(--border-strong);
+      font: inherit; font-size: 14px; font-weight: 700; box-shadow: var(--shadow-card);
+    }
+    .viewer-wrap.turning .viewer-turn { display: block; background: var(--accent); color: var(--accent-text-on); border-color: transparent; }
     .viewer-wrap { height: clamp(360px, 46vw, 560px); }
     .viewer-placeholder {
       position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px;
@@ -458,6 +470,9 @@
     @media (max-width: 960px) {
       .step-body, .step3-body { grid-template-columns: 1fr; gap: 18px; }
       .preview-box { max-width: 100%; }
+      /* The outline is what step 2 is about, so it comes before the settings. */
+      #step2 .preview-card { order: -1; }
+      #resultPanel { scroll-margin-top: 10px; }
       .viewer-wrap { height: clamp(280px, 78vw, 420px); }
       .site-head { padding-top: 18px; }
     }
@@ -500,6 +515,8 @@
       /* Tooltips are hover-based on desktop; on touch the tap focuses the
          element, so mirror the hover styling onto :focus. */
       .tip:focus::after { opacity: 1; }
+
+      .viewer-turn { display: block; }
 
       .check-row label { min-height: 44px; }
       input[type="checkbox"] { width: 22px; height: 22px; }
@@ -726,12 +743,19 @@
         </div>
 
         <aside class="preview-card">
-          <h3>Traced outline</h3>
+          <h3 id="outlineTitle">How your cookie will look</h3>
           <div class="preview-box" id="svgPreview">
             <div class="placeholder">
               <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17c3-8 7-11 9-11s2 3 0 6 -2 6 0 6 6-3 9-11"/></svg>
               <span>The traced outline shows up here</span>
             </div>
+          </div>
+          <div class="alert-region" id="outlineAlert" aria-live="polite"></div>
+          <div class="check-row" id="mirrorGroup" style="margin-top:0;">
+            <label><input id="mirror" type="checkbox" />
+              Mirror left to right
+              <span class="tip" tabindex="0" data-tip="Leave this off and the cookie matches your picture. Turn it on to flip the cookie.">?</span>
+            </label>
           </div>
         </aside>
       </div>
@@ -786,12 +810,12 @@
                 <div class="field">
                   <div class="field-head">
                     <label for="bottomWall">Edge thickness</label>
-                    <span class="tip" tabindex="0" data-tip="Thickness at the very tip of the cutting edge. Thinner cuts cleaner but is more fragile.">?</span>
+                    <span class="tip" tabindex="0" data-tip="Thickness at the very tip of the cutting edge. Thinner cuts cleaner but is more fragile. 0.45 mm is about the thinnest line a home printer can lay down.">?</span>
                     <span class="spacer"></span>
-                    <output class="val" id="bottomWallVal" for="bottomWall">0.1</output>
+                    <output class="val" id="bottomWallVal" for="bottomWall">0.45</output>
                     <span class="unit">mm</span>
                   </div>
-                  <input id="bottomWall" type="range" min="0.1" max="2.0" value="0.1" step="0.1"/>
+                  <input id="bottomWall" type="range" min="0.45" max="2.0" value="0.45" step="0.05"/>
                 </div>
                 <div class="field">
                   <div class="field-head">
@@ -893,7 +917,7 @@
               <div class="check-row" id="keepHolesGroup">
                 <label><input id="keepHoles" type="checkbox" />
                   Keep holes
-                  <span class="tip" tabindex="0" data-tip="Preserve enclosed holes in your shape instead of filling them in.">?</span>
+                  <span class="tip" tabindex="0" data-tip="Cuts the holes in your shape out of the cookie too, like the middle of a ring. Flat bars across the grip side hold their walls in place.">?</span>
                 </label>
               </div>
             </div>
@@ -913,6 +937,7 @@
           <div class="result" id="resultPanel" hidden>
             <h3 id="resultTitle">Ready to print 🎉</h3>
             <p class="micro" id="sizeSummary"></p>
+            <p class="micro" id="holeNote" hidden></p>
             <p class="stale-note" id="staleNote" hidden></p>
             <div class="dl-row" id="links"></div>
           </div>
@@ -929,8 +954,10 @@
             <div class="viewer-stale" id="viewerStale" hidden>
               <span>Settings changed — regenerate to update this preview</span>
             </div>
+            <button type="button" class="viewer-turn" id="viewerTurn" hidden>Tap to rotate</button>
           </div>
           <p class="micro center" id="stlStatus"></p>
+          <p class="micro center" id="flipNote" hidden>Shown rim down, the way it prints, so it looks reversed. Turn it over to cut, and the cookie matches the outline in step 2.</p>
         </aside>
       </div>
     </li>
@@ -953,6 +980,22 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => (
 ));
 const fmtMm = (v) => String(+Number(v).toFixed(1));
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+/* ── Tooltips ─────────────────────────────────────────────────────────── */
+// A bubble is centred on its "?", which near the side of a phone puts half of
+// it off the screen. Slide it back in.
+function keepTipOnScreen(e) {
+  const tip = e.target.closest && e.target.closest('.tip');
+  if (!tip) return;
+  const box = tip.getBoundingClientRect();
+  const half = (parseFloat(getComputedStyle(tip, '::after').width) || 250) / 2 + 12;   // + its padding
+  const middle = box.left + box.width / 2;
+  const margin = half + 8;
+  const shift = Math.max(margin - middle, Math.min(0, document.documentElement.clientWidth - margin - middle));
+  tip.style.setProperty('--tip-shift', `${Math.round(shift)}px`);
+}
+document.addEventListener('pointerover', keepTipOnScreen);
+document.addEventListener('focusin', keepTipOnScreen);
 
 /* ── Theme ────────────────────────────────────────────────────────────── */
 const THEME_KEY = 'ccm-theme';
@@ -1039,7 +1082,16 @@ bindRange('flangeH', 'flangeHVal', (v) => Number(v).toFixed(1));
 bindRange('flangeOut', 'flangeOutVal');
 bindRange('flangeChamfer', 'flangeChamferVal', (v) => Number(v).toFixed(2));
 bindRange('flangeCornerRadius', 'flangeCornerRadiusVal', (v) => Number(v).toFixed(1));
-bindRange('bottomWall', 'bottomWallVal', (v) => Number(v).toFixed(1));
+bindRange('bottomWall', 'bottomWallVal', (v) => Number(v).toFixed(2));
+// The edge cannot be thicker than the wall it is the tip of. Lowering the limit
+// makes the browser lower the value with it.
+function limitEdgeToWall() {
+  const edge = $('bottomWall');
+  edge.max = $('wall').value;
+  $('bottomWallVal').textContent = Number(edge.value).toFixed(2);
+}
+$('wall').addEventListener('input', limitEdgeToWall);
+limitEdgeToWall();
 bindRange('cuttingWallH', 'cuttingWallHVal');
 bindRange('thr', 'thrVal');
 bindRange('simp', 'simpVal', (v) => Number(v).toFixed(4));
@@ -1234,7 +1286,7 @@ const STL_SETTING_IDS = [
   'width', 'height', 'wall', 'name',
   'bottomWall', 'cuttingWallH',
   'flangeH', 'flangeOut', 'flangeChamfer', 'flangeCornerRadius', 'flangeAllLines',
-  'cleanup', 'tipSmooth', 'area', 'keepHoles',
+  'cleanup', 'tipSmooth', 'area', 'keepHoles', 'mirror',
 ];
 let stlStale = false;
 
@@ -1309,6 +1361,10 @@ function applyTopologyResponse(data) {
   applyDetectedStlWidth(data);
   setTopologyBadge(data);
   setGridHint((data && data.grid_hint) || '');
+  $('outlineTitle').textContent = isLattice ? 'Your grid' : 'How your cookie will look';
+  $('mirrorGroup').hidden = !!gridSpecSize;   // the same either way round
+  if (data && data.warning) showAlert('outlineAlert', 'warn', esc(data.warning));
+  else clearAlert('outlineAlert');
   applyGridSpecUi();
   setStep2Enabled(!gridSpecSize);
   unlockSteps();
@@ -1367,12 +1423,38 @@ function showSourcePreview() {
   else setPreviewPlaceholder('pngPreview', `${src.file.name} — shown in the 3D preview in step 3.`);
 }
 
+// The outline as the cookie will come out with the current settings. The server
+// sends it filled in and the right way round.
+function outlineSvg(entry) {
+  const polygon = entry.trace.polygon;
+  const holes = $('keepHoles').checked && polygon && polygon.type === 'Polygon' ? polygon.coordinates.slice(1) : [];
+  const mirror = $('mirror').checked;
+  if (!entry.svg || (!holes.length && !mirror)) return entry.svg;
+  const doc = new DOMParser().parseFromString(entry.svg, 'image/svg+xml');
+  const group = doc.querySelector('g');
+  for (const ring of holes) {
+    const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', `M${ring.map((p) => p.join(',')).join('L')}Z`);
+    path.setAttribute('fill', 'white');
+    group.appendChild(path);
+  }
+  if (mirror) {
+    const width = doc.documentElement.getAttribute('viewBox').split(' ')[2];
+    group.setAttribute('transform', `translate(${width},0) scale(-1,1) ${group.getAttribute('transform')}`);
+  }
+  return new XMLSerializer().serializeToString(doc);
+}
+
 function showOutlinePreview() {
   if (current && current.svg) {
-    setPreviewImage('svgPreview', new Blob([current.svg], { type: 'image/svg+xml' }), 'Traced outline preview');
+    setPreviewImage('svgPreview', new Blob([outlineSvg(current)], { type: 'image/svg+xml' }), 'Traced outline preview');
   } else {
     setPreviewPlaceholder('svgPreview', 'The traced outline shows up here');
   }
+}
+
+for (const id of ['mirror', 'keepHoles']) {
+  $(id).addEventListener('change', () => { if (current) showOutlinePreview(); });
 }
 
 // The viewer keeps its own URL; the old one is released a little later so a
@@ -1393,6 +1475,8 @@ function clearViewer() {
   }
   $('viewerPlaceholder').style.display = '';
   $('stlStatus').textContent = '';
+  $('flipNote').hidden = true;
+  setTurning(false);
   setViewerStale(false);
 }
 
@@ -1485,7 +1569,7 @@ async function buildDownloads(c, entry = current) {
   setPanelStale(false);   // whatever lands here matches the settings it was built from
   if (!c) { $('resultPanel').hidden = true; return false; }
 
-  const svgBlob = entry.svg ? new Blob([entry.svg], { type: 'image/svg+xml' }) : null;
+  const svgBlob = entry.svg ? new Blob([outlineSvg(entry)], { type: 'image/svg+xml' }) : null;
   const sourceFile = entry.source.file || null;
   const zipEntries = [{ name: `${c.name}.stl`, blob: c.stl }];
   if (svgBlob) zipEntries.push({ name: `${c.name}.svg`, blob: svgBlob });
@@ -1555,6 +1639,16 @@ function setSizeSummary(data) {
   parts.push(`${$('height').value} mm tall`);
   parts.push(`${Number($('wall').value).toFixed(1)} mm walls`);
   $('sizeSummary').textContent = parts.join(' · ');
+}
+
+// Only a cutter built with "Keep holes" reports on them.
+function setHoleNote(info) {
+  const kept = info.holes_kept, leftOut = info.holes_left_out;
+  let text = '';
+  if (kept === 0 && leftOut === 0) text = 'There are no holes in this shape to cut out.';
+  else if (leftOut) text = `${leftOut} of ${kept + leftOut} holes left out: too small, or too close to an edge, at this size.`;
+  $('holeNote').textContent = text;
+  $('holeNote').hidden = !text;
 }
 
 /* ── Networking ───────────────────────────────────────────────────────── */
@@ -1678,6 +1772,7 @@ function stlParams(fd) {
   fd.append('tip_smooth_mm', $('tipSmooth').value);
   fd.append('keep_holes', $('keepHoles').checked);
   fd.append('min_component_area_mm2', $('area').value);
+  fd.append('mirror', $('mirror').checked);
 }
 
 // Disable a button while its request runs so double-clicks don't queue
@@ -1697,8 +1792,6 @@ async function withBusy(btn, fn) {
 }
 
 /* ── Tracing ──────────────────────────────────────────────────────────── */
-const warnHtml = (data) => (data.warning ? `<div class="mini-warn">⚠ ${esc(data.warning)}</div>` : '');
-
 function base64ToFile(b64, filename, type) {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
@@ -1763,13 +1856,13 @@ async function traceSource(source, alertRegion) {
     fd.append('smooth_radius', $('smooth').value);
     fd.append('topology', $('topology').value || 'auto');
     data = await postForm('/trace/from-png', fd, opts);
-    message = `Shape traced.${modeChip(data.extraction_mode)}${warnHtml(data)}`;
+    message = `Shape traced.${modeChip(data.extraction_mode)}`;
   } else if (source.kind === 'stl') {
     fd.append('file', source.file);
     fd.append('simplify', $('simp').value);
     fd.append('topology', $('topology').value || 'auto');
     data = await postForm('/trace/from-stl', fd, opts);
-    message = `Outline extracted from your model.${modeChip(data.extraction_mode)}${warnHtml(data)}`;
+    message = `Outline extracted from your model.${modeChip(data.extraction_mode)}`;
   } else if (source.kind === 'grid') {
     fd.append('cols', source.spec.cols);
     fd.append('rows', source.spec.rows);
@@ -1783,7 +1876,7 @@ async function traceSource(source, alertRegion) {
     // From here on the drawing is just an image the browser holds, so it
     // re-traces and downloads exactly like an upload.
     source = { kind: 'png', file: base64ToFile(data.png_base64, `${safeName()}.png`, 'image/png') };
-    message = `Outline drawn and traced.${modeChip(data.extraction_mode)}${warnHtml(data)}`;
+    message = `Outline drawn and traced.${modeChip(data.extraction_mode)}`;
   }
   return { source, data, trace: data.trace, svg: data.svg || '', traceKey, message };
 }
@@ -1811,6 +1904,7 @@ function clearCurrent() {
   setPreviewPlaceholder('svgPreview', 'The traced outline shows up here');
   setTopologyBadge(null);
   setGridHint('');
+  clearAlert('outlineAlert');
   clearTraceDirty();
   lockSteps();
   setPill(2, 'Waiting for a shape', '');
@@ -1858,6 +1952,7 @@ async function runStep1(source = null) {
     setPreviewPlaceholder('svgPreview', 'Tracing…');
     if (source.kind === 'png') source = { ...source, file: await prepareImage(source.file) };
     const entry = await traceSource(source, 'alert1');
+    $('mirror').checked = false;   // chosen for the last shape, not this one
     setCurrent(entry);
     showAlert('alert1', 'ok', entry.message);
     clearTraceDirty();   // step 1 traced with the current settings already
@@ -1964,7 +2059,6 @@ $('btnTrace').addEventListener('click', () => withBusy($('btnTrace'), async () =
     // A slider moved while this was running is not in the outline just traced.
     if (traceSettingsKey() === entry.traceKey) clearTraceDirty();
     else markTraceDirty();
-    if (entry.data.warning) showAlert('alert2', 'warn', esc(entry.data.warning));
   } catch (e) {
     // The outline from before is still what Generate would use, so put it
     // back on screen rather than leave a blank that hides it.
@@ -2005,13 +2099,15 @@ $('btnRun').addEventListener('click', () => withBusy($('btnRun'), async () => {
 
     cutter = { stl: blob, name, info, stlKey };
     setSizeSummary(info);
+    setHoleNote(info);
     if (!(await buildDownloads(cutter, built))) return;   // replaced while the ZIP was built
     showInViewer(blob, false);
     setPill(3, 'Done ✓', 'ok');
     // A setting changed while the cutter was being built is not in it.
     if (stlSettingsKey() !== stlKey) markStlDirty();
     if (window.matchMedia('(max-width: 960px)').matches && !reducedMotion.matches) {
-      $('resultPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      // The preview sits under the panel, so put the panel at the top.
+      $('resultPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   } catch (e) {
     setPill(3, current ? 'Ready' : 'Waiting for a shape', current ? 'accent' : '');
@@ -2097,10 +2193,48 @@ function tuneControlsForPointer() {
   const h = renderer.domElement.clientHeight || 400;
   const target = coarse ? DEG_PER_100PX_TOUCH : DEG_PER_100PX_MOUSE;
   controls.rotateSpeed = Math.max(0.2, Math.min(1.0, (h * target) / 36000));
-  // Pinch applies a zoom step per touchmove, which fires far more often than a
-  // wheel notch, so ease that off too.
-  controls.zoomSpeed = coarse ? 0.6 : 1.0;
+  // Under a finger the model should stop when the finger does, and two fingers
+  // should only zoom: dragging the model off the screen is no help to anyone.
+  controls.dampingFactor = coarse ? 0.2 : 0.08;
+  controls.enablePan = !coarse;
 }
+
+/* Turning the model on a touch screen: tap to start, Done to stop. */
+let turning = false;
+let viewerShowsSource = false;
+
+function showViewerHint() {
+  const touch = window.matchMedia('(pointer: coarse)').matches;
+  const how = !touch ? 'Drag to rotate · scroll to zoom'
+    : turning ? 'Drag with one finger to rotate · pinch to zoom' : '';
+  const what = viewerShowsSource ? 'Your uploaded model — generate in step 3 to see the cutter.' : '';
+  $('stlStatus').textContent = [what, how].filter(Boolean).join(' ');
+}
+
+function setTurning(on) {
+  turning = on && !!stlMesh;
+  $('viewerWrap').classList.toggle('turning', turning);
+  if (controls) controls.touchTilt = turning;
+  $('viewerTurn').textContent = turning ? 'Done' : 'Tap to rotate';
+  $('viewerTurn').hidden = !stlMesh;
+  if (stlMesh) showViewerHint();
+}
+$('viewerTurn').addEventListener('click', () => setTurning(!turning));
+
+let viewerTouch = null;   // where the finger came down
+$('stlCanvas').addEventListener('pointerdown', (e) => {
+  viewerTouch = e.pointerType === 'touch' && e.isPrimary ? { x: e.clientX, y: e.clientY } : null;
+});
+$('stlCanvas').addEventListener('pointerup', (e) => {
+  if (!viewerTouch || !e.isPrimary) return;
+  const moved = Math.hypot(e.clientX - viewerTouch.x, e.clientY - viewerTouch.y);
+  viewerTouch = null;
+  if (moved < 10 && !turning) setTurning(true);
+});
+$('stlCanvas').addEventListener('pointercancel', () => { viewerTouch = null; });   // the page scrolled
+document.addEventListener('pointerdown', (e) => {
+  if (turning && !$('viewerWrap').contains(e.target)) setTurning(false);
+});
 
 function initStlViewer() {
   const canvas = $('stlCanvas');
@@ -2171,6 +2305,8 @@ function fitCameraToObject(obj) {
   const distance = Math.max(fitHeight, fitWidth, fitDepth, fitSphere) * 1.2;
   const direction = new THREE.Vector3(1, 1, 1).normalize();
 
+  controls.minDistance = distance * 0.05;
+  controls.maxDistance = distance * 4;
   controls.target.copy(center);
   camera.position.copy(center).add(direction.multiplyScalar(distance));
   camera.near = Math.max(0.1, distance / 100);
@@ -2218,13 +2354,9 @@ async function loadStl(url, isSourceModel) {
 
       $('viewerPlaceholder').style.display = 'none';
       setViewerStale(false);
-      // On touch, vertical swipes are reserved for scrolling the page (see
-      // touch-action on the canvas), so say what actually works.
-      const touch = window.matchMedia('(pointer: coarse)').matches;
-      const how = touch ? 'Swipe sideways to rotate · pinch to zoom' : 'Drag to rotate · scroll to zoom';
-      status.textContent = isSourceModel
-        ? `Your uploaded model — generate in step 3 to see the cutter. ${how}`
-        : how;
+      viewerShowsSource = isSourceModel;
+      $('flipNote').hidden = isSourceModel;
+      setTurning(turning);
     }, undefined, () => {
       status.textContent = 'Could not load the 3D preview — the STL still downloads fine.';
     });

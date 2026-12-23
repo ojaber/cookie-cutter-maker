@@ -125,7 +125,7 @@ def _build(traced: TraceResult, stl_path: str, width_mm: float, settings: dict[s
         width_mm = grid_size_mm(traced.grid_spec)[0]
     meta = generate_stl_from_trace(traced, stl_path, target_width_mm=width_mm, **settings)
     info: dict[str, Any] = {"extraction_mode": traced.extraction_mode, **_topology_fields(traced)}
-    for key in ("height_mm", "footprint_w_mm", "footprint_h_mm"):
+    for key in ("height_mm", "footprint_w_mm", "footprint_h_mm", "holes_kept", "holes_left_out"):
         if meta.get(key) is not None:
             info[key] = meta[key]
     if traced.extraction_warning:
