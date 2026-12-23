@@ -17,7 +17,7 @@ from shapely.geometry import Point, Polygon, box
 
 from cutter_pipeline.stl_cutter import polygon_to_cookie_cutter_stl
 from cutter_pipeline.stl_dispatch import generate_stl_from_trace
-from cutter_pipeline.tapered_solid import tapered_solid
+from cutter_pipeline.tapered_solid import _cap, tapered_solid
 from cutter_pipeline.trace_outline import trace_png_to_polygon
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -153,3 +153,20 @@ def test_page_and_server_simplify_the_same(tmp_path):
     value = float(slider.split('value="')[1].split('"')[0])
     assert "$('simp').value / 10000" in page
     assert value / 10000 == pytest.approx(SIMPLIFY)
+
+
+def test_a_flat_face_has_no_triangle_turned_over():
+    # Three of these points are so nearly in line that the triangle between them
+    # seems to turn the other way. Trusting that left the solid open.
+    ring = np.array([
+        [66.8341299034078, -2.9825208867544895],
+        [70.54133539945988, -0.4807600888251],
+        [70.68596811256755, -0.3095784252295631],
+        [71.27747408821504, -0.712194174208686],
+        [71.57322707603879, -0.9135020486982475],
+        [98.98937494177284, 19.943435776772606],
+    ])
+    sides = [(a, b) for t in _cap(ring).tolist() for a, b in zip(t, t[1:] + t[:1])]
+    assert len(sides) == len(set(sides))
+    outside = {(i, (i + 1) % len(ring)) for i in range(len(ring))}
+    assert {(a, b) for a, b in sides if (b, a) not in set(sides)} == outside

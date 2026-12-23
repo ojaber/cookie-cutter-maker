@@ -135,8 +135,9 @@ def _cap(ring: np.ndarray) -> np.ndarray:
     """Triangles filling a flat counter-clockwise outline."""
     triangles = mapbox_earcut.triangulate_float64(ring, np.array([len(ring)], dtype=np.uint32))
     triangles = triangles.reshape(-1, 3).astype(np.int64)
+    # They all turn the same way. Look at the whole, because a single one can be
+    # too thin to tell, and one the wrong way round leaves the solid open.
     a, b, c = (ring[triangles[:, i]] for i in range(3))
     ab, ac = b - a, c - a
-    clockwise = ab[:, 0] * ac[:, 1] - ab[:, 1] * ac[:, 0] < 0
-    triangles[clockwise] = triangles[clockwise][:, ::-1]
-    return triangles
+    clockwise = (ab[:, 0] * ac[:, 1] - ab[:, 1] * ac[:, 0]).sum() < 0
+    return triangles[:, ::-1] if clockwise else triangles

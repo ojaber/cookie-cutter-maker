@@ -13,7 +13,7 @@ const results = JSON.parse(readFileSync(jobs)).map(({ kind, input, pixels, model
   try {
     if (pixels) input.picture.rgba = new Uint8ClampedArray(readFileSync(pixels));
     if (model) input.stl = Uint8Array.from(readFileSync(model)).buffer;
-    const answer = run(kind, input);
+    const answer = kind === 'traced' ? input : run(kind, input);
     const made = run('cutter', { trace: answer.trace, settings: cutter });
     writeFileSync(stl, new Uint8Array(made.stl));
     return { answer, info: made.info };
