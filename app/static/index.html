@@ -244,6 +244,17 @@
     .chip:hover { filter: brightness(.96); }
     :root[data-theme="dark"] .chip:hover { filter: brightness(1.15); }
 
+    /* ── Text styles: your own words in each one ───────────────────────── */
+    .styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; margin: 12px 0 16px; }
+    .style {
+      height: 62px; padding: 6px 12px; border: 2px solid var(--border); border-radius: 12px; background: #fff; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; transition: border-color .15s ease;
+    }
+    .style canvas { max-width: 100%; max-height: 100%; display: block; }
+    .style:hover { border-color: var(--border-strong); }
+    .style[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+    :root[data-theme="dark"] .style { background: #f5f2ea; }
+
     /* ── Hints / details ───────────────────────────────────────────────── */
     details.hint { margin-top: 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
     details.hint > summary {
@@ -386,7 +397,7 @@
       aspect-ratio: 1 / 1; width: 100%; max-width: 460px; overflow: hidden;
       display: flex; align-items: center; justify-content: center; position: relative;
     }
-    .preview-box img, .preview-box svg { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .preview-box img, .preview-box svg, .preview-box canvas { width: 100%; height: 100%; object-fit: contain; display: block; }
     .preview-box .placeholder {
       display: flex; flex-direction: column; align-items: center; gap: 8px; color: #a89f8c;
       font-size: 13px; padding: 20px; text-align: center;
@@ -481,7 +492,7 @@
       .site-head { padding: 16px 14px 4px; }
       .step-head { padding: 13px 16px; }
       .step-body { padding: 16px; }
-      .tab { min-width: 72px; font-size: 12.5px; padding: 8px 6px; }
+      .tab { min-width: 56px; font-size: 12.5px; padding: 8px 4px; }
     }
     /* On the narrowest phones the status pill squeezes the heading into one
        word per line — let it drop below instead. */
@@ -554,7 +565,7 @@
     </div>
     <div>
       <h1>Cookie Cutter Maker</h1>
-      <p class="tagline">Turn any picture into a 3D-printable cookie cutter</p>
+      <p class="tagline">Turn any picture or word into a 3D-printable cookie cutter</p>
     </div>
   </div>
   <button class="icon-btn" id="themeToggle" type="button" aria-label="Switch color theme" title="Switch theme">
@@ -578,9 +589,10 @@
         <div class="step-main">
           <div class="tabs" role="tablist" aria-label="Shape source">
             <button class="tab" id="tabPng" role="tab" aria-selected="true" type="button">Image</button>
+            <button class="tab" id="tabText" role="tab" aria-selected="false" type="button">Text</button>
             <button class="tab" id="tabStl" role="tab" aria-selected="false" type="button">3D model</button>
             <button class="tab" id="tabGrid" role="tab" aria-selected="false" type="button">Grid</button>
-            <button class="tab" id="tabPrompt" role="tab" aria-selected="false" type="button" hidden>From text</button>
+            <button class="tab" id="tabPrompt" role="tab" aria-selected="false" type="button" hidden>Describe</button>
           </div>
 
           <section id="panePng" role="tabpanel" aria-label="Image upload">
@@ -597,6 +609,12 @@
               <button class="chip" id="btnExample" type="button">Try the dino 🦕</button>
               <span>Simple shapes on a plain background work best.</span>
             </div>
+          </section>
+
+          <section id="paneText" role="tabpanel" aria-label="Text" hidden>
+            <textarea id="text" rows="2" maxlength="80" dir="auto" autocomplete="off" spellcheck="false" aria-label="Your text" placeholder="Olivia · نور"></textarea>
+            <div class="styles" id="styles" role="group" aria-label="Style"></div>
+            <input id="font" type="hidden" />
           </section>
 
           <section id="paneStl" role="tabpanel" aria-label="3D model upload" hidden>
@@ -1041,6 +1059,7 @@ $('border').addEventListener('input', () => { borderChosen = true; showBorder();
 /* ── Tabs ─────────────────────────────────────────────────────────────── */
 const TABS = {
   png:    { tab: $('tabPng'),    pane: $('panePng'),    cta: null },
+  text:   { tab: $('tabText'),   pane: $('paneText'),   cta: 'Use this text' },
   stl:    { tab: $('tabStl'),    pane: $('paneStl'),    cta: null },
   grid:   { tab: $('tabGrid'),   pane: $('paneGrid'),   cta: 'Build grid' },
   prompt: { tab: $('tabPrompt'), pane: $('panePrompt'), cta: 'Draw it' },
@@ -1065,7 +1084,10 @@ function setMode(m) {
   clearAlert('alert1');
   if (m === 'stl') stlWidthAutoLocked = false;
   if (m === 'grid') renderGridPreview();
-  else showSourcePreview();   // the grid preview may have replaced it
+  else if (m === 'text') renderText();
+  else if (current) showSourcePreview();   // the grid or the text may have replaced it
+  else setPreviewPlaceholder('pngPreview', '');
+  showSourceChanged();
 }
 for (const key of Object.keys(TABS)) {
   TABS[key].tab.addEventListener('click', () => { setMode(key); keepSettings(); });
@@ -1120,9 +1142,104 @@ function renderGridPreview() {
     renderGridPreview();
     // A cutter built from the grid no longer matches these numbers.
     if (current && current.source.kind === 'grid') markStlDirty();
+    showSourceChanged();
   })
 );
 renderGridPreview();
+
+/* ── Text ─────────────────────────────────────────────────────────────── */
+// The words are drawn as a picture here in the browser, and from there on they
+// are a picture like any other.
+const lettering = () => import('/static/lettering.js');
+
+const textSpec = () => ({ text: $('text').value.split('\n').map((l) => l.trim()).filter(Boolean).join('\n'), font: $('font').value });
+
+// Show the words in every style there is for their alphabet.
+let textTurn = 0;
+async function renderText() {
+  if (mode !== 'text') return;   // no need to fetch the fonts
+  const turn = ++textTurn;
+  try {
+    const { stylesFor, load, draw } = await lettering();
+    const words = textSpec().text;
+    const styles = stylesFor(words), sample = words || 'Olivia';
+    const fetched = await Promise.all(styles.map((s) => load(s, sample).then(() => true, () => false)));
+    if (turn !== textTurn) return;   // more was typed meanwhile
+    if (!fetched.includes(true)) throw new Error('No style could be loaded');
+    if (!styles.some((s) => s.id === $('font').value)) $('font').value = styles[0].id;
+    $('styles').replaceChildren(...styles.filter((s, i) => fetched[i]).map((s) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'style';
+      button.dataset.id = s.id;
+      button.title = s.name;
+      button.setAttribute('aria-label', s.name);
+      const canvas = draw(s, sample, 300, 104);
+      if (canvas) {
+        canvas.style.width = `${canvas.width / 2}px`;   // drawn at twice the size, to be sharp
+        button.append(canvas);
+      }
+      button.addEventListener('click', () => {
+        $('font').value = s.id;
+        $('font').dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      return button;
+    }));
+    showTextChoice();
+  } catch (e) {
+    console.warn(e);
+    showAlert('alert1', 'err', 'Could not load the text styles. Please refresh the page.');
+  }
+}
+
+async function showTextChoice() {
+  const { text, font } = textSpec();
+  for (const button of $('styles').children) button.setAttribute('aria-pressed', button.dataset.id === font);
+  if (mode !== 'text') return;
+  const { stylesFor, load, draw } = await lettering();
+  const chosen = stylesFor(text).find((s) => s.id === font);
+  const fetched = chosen && await load(chosen, text).then(() => true, () => false);
+  const now = textSpec();
+  if (mode !== 'text' || now.text !== text || now.font !== font) return;
+  const canvas = fetched && draw(chosen, text, 900, 900, { margin: 0.06 });
+  if (canvas) $('pngPreview').replaceChildren(canvas);
+  else setPreviewPlaceholder('pngPreview', '');
+}
+
+async function textSource() {
+  const spec = textSpec();
+  if (!spec.text) throw new Error('Type something first.');
+  const { stylesFor, load, draw } = await lettering();
+  const chosen = stylesFor(spec.text).find((s) => s.id === spec.font) || stylesFor(spec.text)[0];
+  await load(chosen, spec.text).catch(() => { throw new Error('Could not load that style. Please try again.'); });
+  const canvas = draw(chosen, spec.text, 2000, 2000, { margin: 0.03, background: '#fff' });
+  if (!canvas) throw new Error('Nothing to cut in that text.');
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  return { kind: 'png', text: { ...spec, font: chosen.id }, file: new File([blob], 'text.png', { type: 'image/png' }) };
+}
+
+for (const [id, show] of [['text', renderText], ['font', showTextChoice]]) {
+  $(id).addEventListener('input', () => {
+    clearAlert('alert1');
+    show();
+    if (current && current.source.text && sourceChanged()) markStlDirty();
+    showSourceChanged();
+  });
+}
+
+// Whether the grid or the text says something else than the shape made from it.
+function sourceChanged() {
+  if (!current) return false;
+  const { kind, spec, text } = current.source;
+  if (kind === 'grid') return !sameGridSpec(gridSpecFromInputs(), spec);
+  const now = textSpec();
+  return !!text && (now.text !== text.text || now.font !== text.font);
+}
+
+function showSourceChanged() {
+  const here = current && (mode === 'grid' ? current.source.kind === 'grid' : mode === 'text' && current.source.text);
+  $('btnStep1').classList.toggle('pending', !!here && sourceChanged());
+}
 
 function setPreviewPlaceholder(paneId, text) {
   $(paneId).innerHTML = `<div class="placeholder"><span>${esc(text)}</span></div>`;
@@ -1242,8 +1359,9 @@ function setStep2Enabled(enabled, sourceKind, isLattice) {
   $('btnTrace').disabled = !enabled;
   // Only show what changes this kind of shape.
   for (const id of TRACE_SETTING_IDS) {
-    const used = enabled && (sourceKind !== 'stl' || id === 'simp' || id === 'topology')
-      && !(isLattice && id === 'border');
+    const used = enabled && !(isLattice && id === 'border') && (
+      sourceKind === 'stl' ? id === 'simp' || id === 'topology'
+        : sourceKind === 'text' ? id === 'simp' || id === 'border' : true);
     $(id).closest('.field').hidden = !used;
   }
   $('step2Note').hidden = enabled;
@@ -1528,7 +1646,7 @@ async function buildDownloads(c, entry = current) {
   }
   if (sourceFile) {
     const a = document.createElement('a');
-    a.textContent = entry.source.kind === 'stl' ? 'Original model (STL)' : 'Original image';
+    a.textContent = entry.source.kind === 'stl' ? 'Original model (STL)' : entry.source.text ? 'Text (PNG)' : 'Original image';
     minor.appendChild(addLink(a, sourceFile, sourceFile.name));
   }
   if (minor.children.length) links.appendChild(minor);
@@ -1767,6 +1885,7 @@ async function prepareImage(file) {
 
 // Trace a source with the current step-2 settings. Used for the first trace
 // and for every re-trace: re-tracing just sends the source again.
+const TEXT_BORDER = 3;
 async function traceSource(source, alertRegion) {
   const traceKey = traceSettingsKey();
   const opts = { onWaking: wakingAlert(alertRegion) };
@@ -1775,12 +1894,19 @@ async function traceSource(source, alertRegion) {
   let data;
   if (source.kind === 'png') {
     fd.append('file', source.file);
-    fd.append('threshold', $('thr').value);
+    // Text is clean black on white, so it needs none of what cleans up a photo.
+    fd.append('threshold', source.text ? 200 : $('thr').value);
     fd.append('simplify', $('simp').value / 10000);
-    fd.append('smooth_radius', $('smooth').value);
-    fd.append('topology', $('topology').value || 'auto');
+    fd.append('smooth_radius', source.text ? 1 : $('smooth').value);
+    fd.append('topology', source.text ? 'single' : $('topology').value || 'auto');
     if (borderChosen) fd.append('border', $('border').value);
     data = await postForm('/trace/from-png', fd, opts);
+    if (source.text && !borderChosen && !data.border && !data.warning) {
+      // Letters that hang together get no border by themselves, but a cutter as
+      // narrow as a pen stroke is no use.
+      fd.append('border', TEXT_BORDER);
+      data = await postForm('/trace/from-png', fd, opts);
+    }
   } else if (source.kind === 'stl') {
     fd.append('file', source.file);
     fd.append('simplify', $('simp').value / 10000);
@@ -1817,10 +1943,11 @@ function setCurrent(entry) {
   current = entry;
   cutter = null;
   buildDownloads(null);
-  applyTopologyResponse(entry.data, entry.source.kind);
+  applyTopologyResponse(entry.data, entry.source.text ? 'text' : entry.source.kind);
   applyBorder(entry);
   showSourcePreview();
   showOutlinePreview();
+  showSourceChanged();
   $('btnStartOver').hidden = false;
   if (entry.restored) return;   // it is saved already, and may have a cutter to show
   if (entry.source.kind === 'stl') showInViewer(entry.source.file, true);
@@ -1858,7 +1985,7 @@ function clearCurrent() {
 const KEEP = 'ccm-work';
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const KEEP_MAX_BYTES = 20 * 1024 * 1024;   // a bigger 3D model is not kept
-const KEPT_IDS = [...TRACE_SETTING_IDS, ...STL_SETTING_IDS, 'gridCols', 'gridRows', 'gridCellW', 'gridCellH', 'prompt'];
+const KEPT_IDS = [...TRACE_SETTING_IDS, ...STL_SETTING_IDS, 'gridCols', 'gridRows', 'gridCellW', 'gridCellH', 'text', 'font', 'prompt'];
 let paused = true;   // nothing is saved until the last work is back
 
 function keepSettings() {
@@ -1977,7 +2104,7 @@ async function putBack(kept, shape, made) {
     const { source, data, traceKey, file } = shape;
     if (file) source.file = new File([file.bytes], file.name, { type: file.type });
     setCurrent({ source, data, trace: data.trace, svg: data.svg || '', traceKey, restored: true });
-    if (file) setDzFile(source.kind === 'stl' ? 'dzStlFile' : 'dzPngFile', `✓ ${file.name}`);
+    if (file && !source.text) setDzFile(source.kind === 'stl' ? 'dzStlFile' : 'dzPngFile', `✓ ${file.name}`);
     setPill(1, 'Done ✓', 'ok');
   }
   if (TABS[kept.mode]) setMode(kept.mode);
@@ -2002,8 +2129,7 @@ async function putBack(kept, shape, made) {
   setHoleNote(made.info);
   setPill(3, 'Done ✓', 'ok');
   showInViewer(cutter.stl, false);
-  const gridChanged = current.source.kind === 'grid' && !sameGridSpec(gridSpecFromInputs(), current.source.spec);
-  if (await buildDownloads(cutter) && (gridChanged || stlSettingsKey() !== made.stlKey)) markStlDirty();
+  if (await buildDownloads(cutter) && (sourceChanged() || stlSettingsKey() !== made.stlKey)) markStlDirty();
 }
 
 $('btnStartOver').addEventListener('click', async () => {
@@ -2022,8 +2148,9 @@ function setDzFile(id, nameText) {
 }
 
 // The source behind the tab's own button (the upload tabs trace on pick).
-function sourceFromTab() {
-  if (mode === 'grid') {
+async function sourceFromTab(tab = mode) {
+  if (tab === 'text') return textSource();
+  if (tab === 'grid') {
     const spec = gridSpecFromInputs();
     if (!spec) throw new Error('Up to 40×40 cells, each 5–300 mm.');
     return { kind: 'grid', spec };
@@ -2037,7 +2164,7 @@ async function runStep1(source = null) {
   if (step1Busy) return;
   if (!source) {
     try {
-      source = sourceFromTab();
+      source = await sourceFromTab();
     } catch (e) {
       showAlert('alert1', 'err', esc(e.message));
       return;
@@ -2179,15 +2306,12 @@ $('btnRun').addEventListener('click', () => withBusy($('btnRun'), async () => {
     setPill(3, 'Working…', 'busy');
     $('stlStatus').textContent = 'Building your cutter…';
 
-    // The grid inputs were changed after the grid was built: build the grid
-    // the inputs now describe, so the cutter matches the numbers on screen.
-    if (current.source.kind === 'grid') {
-      const spec = gridSpecFromInputs();
-      if (!spec) throw new Error('Up to 40×40 cells, each 5–300 mm.');
-      if (!sameGridSpec(spec, current.source.spec)) {
-        setCurrent(await traceSource({ kind: 'grid', spec }, 'alert3'));
-        setPill(3, 'Working…', 'busy');
-      }
+    // The grid or the text was changed after its outline was made: make the one
+    // they now describe, so the cutter matches what is on screen.
+    if (sourceChanged()) {
+      const source = await sourceFromTab(current.source.text ? 'text' : 'grid');
+      setCurrent(await traceSource(source, 'alert3'));
+      setPill(3, 'Working…', 'busy');
     }
 
     const built = current;

@@ -93,6 +93,9 @@ def both(tmp_path_factory):
         {"kind": "model", "input": {"settings": {}}, "model": str(model)})
     add("numbers", lambda svg: jobs.trace_grid(3, 4, 30, 25, svg),
         {"kind": "grid", "input": {"cols": 3, "rows": 4, "cell_w_mm": 30, "cell_h_mm": 25}})
+    # A word that once came out open: one triangle of its rim was turned over.
+    word = json.loads((ROOT / "tests" / "assets" / "word_trace.json").read_text())
+    add("lettering", lambda svg: {"trace": word}, {"kind": "traced", "input": {"trace": word}})
 
     (folder / "jobs.json").write_text(json.dumps(asked))
     subprocess.run(["node", str(RUNNER), str(folder / "jobs.json"), str(folder / "answers.json")], check=True, timeout=120)
@@ -102,7 +105,7 @@ def both(tmp_path_factory):
     return server, browser
 
 
-SHAPES = [p for p in PICTURES if p != "blank"] + ["ring", "numbers"]
+SHAPES = [p for p in PICTURES if p != "blank"] + ["ring", "numbers", "lettering"]
 
 
 @pytest.mark.parametrize("name", SHAPES)

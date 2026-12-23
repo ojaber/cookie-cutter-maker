@@ -186,12 +186,16 @@ function pointsAt(ring, at, places) {
 
 /** Triangles filling a flat counter-clockwise outline. */
 function capOf(xy) {
-  const t = earcut(xy), triangles = [];
+  const t = earcut(xy);
+  // They all turn the same way. Look at the whole, because a single one can be
+  // too thin to tell, and one the wrong way round leaves the solid open.
+  let turn = 0;
   for (let i = 0; i < t.length; i += 3) {
-    const [a, b, c] = [t[i], t[i + 1], t[i + 2]];
-    const turn = (xy[2 * b] - xy[2 * a]) * (xy[2 * c + 1] - xy[2 * a + 1]) - (xy[2 * b + 1] - xy[2 * a + 1]) * (xy[2 * c] - xy[2 * a]);
-    triangles.push(turn < 0 ? [c, b, a] : [a, b, c]);
+    const [a, b, c] = [2 * t[i], 2 * t[i + 1], 2 * t[i + 2]];
+    turn += (xy[b] - xy[a]) * (xy[c + 1] - xy[a + 1]) - (xy[b + 1] - xy[a + 1]) * (xy[c] - xy[a]);
   }
+  const triangles = [];
+  for (let i = 0; i < t.length; i += 3) triangles.push(turn < 0 ? [t[i + 2], t[i + 1], t[i]] : [t[i], t[i + 1], t[i + 2]]);
   return triangles;
 }
 

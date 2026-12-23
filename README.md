@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/ojaber/cookie-cutter-maker/actions/workflows/ci.yml/badge.svg)](https://github.com/ojaber/cookie-cutter-maker/actions/workflows/ci.yml)
 
-Turn a picture into a 3D-printable cookie cutter. Drop in a drawing, a logo, a
-photo or a 3D model, check the outline it traced, and download an STL that is
-ready for your slicer.
+Turn a picture or a word into a 3D-printable cookie cutter. Drop in a drawing, a
+logo, a photo or a 3D model, or type a name in English or Arabic. Check the
+outline it traced, and download an STL that is ready for your slicer.
 
 ![A dinosaur drawing, the outline traced from it, and the finished 3D cutter](docs/images/hero.png)
 
@@ -81,7 +81,7 @@ A change to one version has to be made in the other too.
 `tests/test_browser_engine.py` checks that both make the same cutters. It needs
 Node.
 
-## Four ways to make a shape
+## Five ways to make a shape
 
 ### A picture
 
@@ -95,6 +95,20 @@ less accurate.
 
 You can drag a file in, click to browse, or paste an image straight from your
 clipboard.
+
+### Text
+
+Type a name or a few words, in English or Arabic, and pick a style. The page
+shows your own words in each one, from plain letters to calligraphy: script and
+blackletter for English, and Naskh, Ruqaa, Nastaliq and Kufi among others for
+Arabic. A new line in the box is a new line on the cookie.
+
+The words are drawn in your browser and traced like a picture, with a border
+that holds the letters and dots together. The cutter cuts round the words. It
+does not press the letters into the dough.
+
+The fonts are in `app/static/fonts`, all under the SIL Open Font License. To add
+one, put its file there and a line in `app/static/lettering.js`.
 
 ### A 3D model
 
@@ -118,7 +132,7 @@ and can be forced either way.
 
 ### A text prompt
 
-Set `OPENAI_API_KEY` and the "From text" tab will draw a simple outline from a
+Set `OPENAI_API_KEY` and the "Describe" tab will draw a simple outline from a
 description using the OpenAI Images API, then trace it like any other picture.
 Without a key the tab is shown as unavailable and the endpoint returns HTTP
 402, so the rest of the app is unaffected.
@@ -232,7 +246,7 @@ Fly.io, Railway, a small VPS. Use the full `requirements.txt` and the
 
 | Variable | Default | Description |
 |---|---|---|
-| `OPENAI_API_KEY` | _(unset)_ | Enables text-to-outline generation via the OpenAI Images API. Unset, the "From text" tab is hidden and the endpoint returns HTTP 402. |
+| `OPENAI_API_KEY` | _(unset)_ | Enables text-to-outline generation via the OpenAI Images API. Unset, the "Describe" tab is hidden and the endpoint returns HTTP 402. |
 | `REMBG_ENABLED` | `true` | Background removal for photographic images. Set `false` to fall back to Felzenszwalb graph-cut segmentation, which is faster and less accurate. Turn it off below ~2 GB of RAM; rembg loads a ~170 MB U2Net model at startup. |
 | `MAX_UPLOAD_BYTES` | `20971520` | Largest accepted upload (20 MB). |
 | `MAX_TRACE_BYTES` | `4194304` | Largest trace accepted by `/stl/generate` (4 MB). A typical outline is a few KB. |
