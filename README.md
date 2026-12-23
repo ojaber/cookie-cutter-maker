@@ -67,6 +67,15 @@ Pieces too far apart to join are left out, and the page says so.
 Holes in the shape are filled in unless you turn on "Keep holes", which adds a
 wall around each hole and flat bars across the grip side to hold it.
 
+The browser does the work. `app/static/engine` holds JavaScript versions of the
+steps in `cutter_pipeline`, so pictures and models stay on your device, nobody
+waits in a queue, and the page runs from any static host. The server steps in
+where the browser can't load the engine. Add `?engine=server` to the address to
+use the server for everything.
+
+`tests/test_browser_engine.py` checks that both make the same cutters. It needs
+Node. A change to one version has to be made in the other too.
+
 ## Four ways to make a shape
 
 ### A picture
