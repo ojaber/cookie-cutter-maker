@@ -84,6 +84,21 @@ def test_the_middle_of_a_c_stays_open(tmp_path, mouth):
     assert any(p.contains(Point(0, 0)) and p.area > 0.9 * math.pi * 32**2 for p in middle)
 
 
+@pytest.mark.parametrize("wall_mm", [0.8, 1.0, 1.4])
+@pytest.mark.parametrize("gap", [0.02, 0.3, 0.9, 1.0, 1.1, 4.0])
+def test_nothing_is_printed_in_mid_air(tmp_path, wall_mm, gap):
+    """With ``gap`` left between the walls in the mouth of the C, the brace on
+    the rim used to close it and put a floor across the middle."""
+    out = tmp_path / "c.stl"
+    polygon_to_cookie_cutter_stl(
+        _letter_c(2 * wall_mm + gap), str(out), target_width_mm=95.0, **{**UI, "wall_mm": wall_mm}
+    )
+    mesh = trimesh.load(out)
+    assert mesh.is_watertight and mesh.body_count == 1
+    hanging = (mesh.face_normals[:, 2] < -0.75) & (mesh.triangles_center[:, 2] > 0.05)
+    assert mesh.area_faces[hanging].sum() < 1.0
+
+
 @pytest.mark.parametrize("edge_up", [True, False], ids=["on its rim", "on its cutting edge"])
 @pytest.mark.parametrize("holes", [False, True], ids=["filled", "with holes"])
 @pytest.mark.parametrize("shape", [

@@ -65,6 +65,12 @@ def _brace(wall: Polygon, z: float, height: float, out: float, wall_mm: float) -
     and down to nothing ``height`` further up the wall."""
     if height <= 0 or out <= 0:
         return None
+    # In a narrow gap, like the mouth of a C, the two sides would meet and put
+    # a floor across the space behind it. Make the brace smaller instead.
+    while any(g.interiors for g in polygons(wall.buffer(1.1 * out, join_style=1))):
+        out, height = out / 2, height / 2
+        if out < _OVERLAP_MM / 4:
+            return None
     inside = min(_OVERLAP_MM, wall_mm / 3)
     tip = max(polygons(wall.buffer(-inside, join_style=1)), key=lambda g: g.area, default=None)
     if tip is None:
