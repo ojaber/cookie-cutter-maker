@@ -10,8 +10,8 @@
       "destination": "https://cookie-cutter-maker.onrender.com/trace/:step"
     },
     {
-      "source": "/stl/generate",
-      "destination": "https://cookie-cutter-maker.onrender.com/stl/generate"
+      "source": "/stl/:step",
+      "destination": "https://cookie-cutter-maker.onrender.com/stl/:step"
     },
     {
       "source": "/healthz",

@@ -19,6 +19,7 @@ from cutter_pipeline import SIMPLIFY
 from cutter_pipeline.border import MAX_BORDER, add_border, holds, joining_border
 from cutter_pipeline.image_extractor import ImageMode, SeparatePieces, extract_foreground_mask
 from cutter_pipeline.lattice_extractor import LatticeDetectionError, extract_lattice_from_mask
+from cutter_pipeline.lines import doubled_area, lines_inside
 from cutter_pipeline.topology import Topology, TopologyMode, classify_topology, grid_hint, resolve_topology
 
 TopologyParam = Literal["auto", "single", "lattice"]
@@ -51,6 +52,8 @@ class TraceResult:
     # and the drawing itself as an SVG path when there is one.
     border: float = 0.0
     drawing: str = ""
+    # What is drawn inside the outline, for a stamp to press into the cookie.
+    lines: list[Polygon] = field(default_factory=list)
 
 
 @dataclass
@@ -212,15 +215,10 @@ class Part:
     holes: list[np.ndarray] = field(default_factory=list)
 
 
-def _doubled_signed_area(contour: np.ndarray) -> float:
-    rows, cols = contour[:, 0], contour[:, 1]
-    return float(np.dot(rows, np.roll(cols, -1)) - np.dot(cols, np.roll(rows, -1)))
-
-
 def sort_contours(contours: list[np.ndarray]) -> list[Part]:
     """The separate shapes in a picture, biggest first, each with its holes."""
     # find_contours runs one way round a shape and the other way round a hole.
-    areas = [_doubled_signed_area(c) for c in contours]
+    areas = [doubled_area(c) for c in contours]
     order = sorted(range(len(contours)), key=lambda i: -abs(areas[i]))
     biggest = areas[order[0]]
     parts = [Part(contours[order[0]], 1.0)]
@@ -277,7 +275,7 @@ _DRAWN_DETAIL = 0.0007
 def _drawing_path(contours: list[np.ndarray], w: int, h: int, outline: Polygon) -> str:
     """The drawing itself as an SVG path, to show inside its border."""
     norm = float(max(w, h))
-    sizes = [abs(_doubled_signed_area(c)) for c in contours]
+    sizes = [abs(doubled_area(c)) for c in contours]
     order = sorted(range(len(contours)), key=lambda i: -sizes[i])[:_MAX_DRAWN]
     cookie = Polygon(outline.exterior)
     shapely.prepare(cookie)
@@ -570,6 +568,15 @@ def trace_png(
     if single.unjoined and not_dashes:
         raise not_dashes
     warning = f"{warning} {single.warning}".strip()
+
+    def polygon(contour: np.ndarray) -> Polygon | None:
+        try:
+            return _contour_to_polygon(contour, w, h, simplify_epsilon, _GREY_STAIRS)
+        except ValueError:
+            return None
+
+    # A photo has shading everywhere, and none of it is a line.
+    lines = [] if detected_mode == "complex" else lines_inside(np.asarray(img.convert("L")), single.outline, polygon)
     return TraceResult(
         polygon=single.outline,
         lattice=None,
@@ -586,6 +593,7 @@ def trace_png(
         extraction_warning=warning,
         border=single.border,
         drawing=single.drawing,
+        lines=lines,
     )
 
 

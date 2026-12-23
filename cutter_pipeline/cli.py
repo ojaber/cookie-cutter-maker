@@ -5,7 +5,7 @@ from dotenv import load_dotenv
 from cutter_pipeline import SIMPLIFY
 from cutter_pipeline.outline_openai import generate_outline_png
 from cutter_pipeline.grid_spec import build_grid_trace, grid_size_mm
-from cutter_pipeline.stl_dispatch import generate_stl_from_trace
+from cutter_pipeline.stl_dispatch import generate_stamp_from_trace, generate_stl_from_trace
 from cutter_pipeline.trace_outline import trace_png_to_polygon
 from cutter_pipeline.stl_extractor import extract_outline_from_stl
 
@@ -111,11 +111,21 @@ def main():
         mirror=args.mirror,
     )
 
+    stamp_path = None
+    if traced.lines:
+        stamp_path = os.path.join(args.outdir, f"{args.name}-stamp.stl")
+        generate_stamp_from_trace(
+            traced, stamp_path, target_width_mm=width_mm,
+            cleanup_mm=args.cleanup_mm, drop_holes=not args.keep_holes, mirror=args.mirror,
+        )
+
     print("Wrote:")
     if png_path:
         print(" PNG:", png_path)
     print(" SVG:", svg_path)
     print(" STL:", stl_path)
+    if stamp_path:
+        print(" Stamp:", stamp_path)
     print(" Topology:", traced.topology)
     if traced.topology == "lattice":
         print(f" Grid: {traced.cols} cols x {traced.rows} rows")

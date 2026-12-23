@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
-from shapely.geometry import mapping, shape
+from shapely.geometry import MultiPolygon, Polygon, mapping, shape
 
 from cutter_pipeline.lattice_extractor import LatticeGeometry
+from cutter_pipeline.tapered_solid import polygons
 from cutter_pipeline.trace_outline import TraceResult
 
 
@@ -44,6 +46,12 @@ def trace_result_to_dict(traced: TraceResult) -> dict[str, Any]:
         payload["polygon"] = mapping(traced.polygon)
     if traced.lattice is not None:
         payload["lattice"] = lattice_to_dict(traced.lattice)
+    if traced.lines:
+        # A tenth of a pixel is plenty, and it keeps the trace small.
+        payload["lines"] = [
+            [[[round(x, 5), round(y, 5)] for x, y in ring.coords] for ring in (g.exterior, *g.interiors)]
+            for g in traced.lines
+        ]
     return payload
 
 
@@ -65,6 +73,7 @@ def trace_result_from_dict(data: dict[str, Any]) -> TraceResult:
         extraction_mode=data.get("extraction_mode", "binary"),
         extraction_warning=data.get("extraction_warning", ""),
         grid_spec=data.get("grid_spec"),
+        lines=_whole(Polygon(shell, holes) for shell, *holes in data.get("lines") or []),
     )
 
 
@@ -107,15 +116,24 @@ def _opt_text(value: Any) -> str | None:
 
 
 def _polygon_from_payload(geo: Any):
-    from shapely.geometry import MultiPolygon, Polygon
-
     if not isinstance(geo, dict) or geo.get("type") not in ("Polygon", "MultiPolygon"):
         raise ValueError("Invalid trace: polygon must be a GeoJSON Polygon or MultiPolygon.")
     coords = geo.get("coordinates")
     if not isinstance(coords, list) or not coords:
         raise ValueError("Invalid trace: polygon has no coordinates.")
-    polygons_raw = [coords] if geo["type"] == "Polygon" else coords
+    polys = _polygons_from_payload([coords] if geo["type"] == "Polygon" else coords)
+    geom = polys[0] if len(polys) == 1 else MultiPolygon(polys)
+    if geom.is_empty or not geom.is_valid or geom.area <= 0:
+        raise ValueError("Invalid trace: the outline is not a valid shape.")
+    return geom
 
+
+def _whole(shapes: Iterable[Polygon]) -> list[Polygon]:
+    """Rounding the points can make a thin line cross itself. Put that right."""
+    return [part for shape in shapes for part in polygons(shape.buffer(0))]
+
+
+def _polygons_from_payload(polygons_raw: list) -> list[Polygon]:
     budget = {"vertices": 0, "rings": 0}
 
     def ring(raw: Any) -> list[tuple[float, float]]:
@@ -139,10 +157,7 @@ def _polygon_from_payload(geo: Any):
         shell = ring(rings[0])
         holes = [ring(r) for r in rings[1:]]
         polys.append(Polygon(shell, holes))
-    geom = polys[0] if len(polys) == 1 else MultiPolygon(polys)
-    if geom.is_empty or not geom.is_valid or geom.area <= 0:
-        raise ValueError("Invalid trace: the outline is not a valid shape.")
-    return geom
+    return polys
 
 
 def _lattice_from_payload(raw: Any) -> LatticeGeometry:
@@ -200,6 +215,9 @@ def trace_result_from_payload(data: Any) -> TraceResult:
         lattice = _lattice_from_payload(data.get("lattice"))
     else:
         polygon = _polygon_from_payload(data.get("polygon"))
+    lines = data.get("lines") or []
+    if not isinstance(lines, list):
+        raise ValueError("Invalid trace: lines must be a list.")
 
     requested = data.get("topology_requested", "auto")
     if requested not in ("auto", "single", "lattice"):
@@ -226,4 +244,5 @@ def trace_result_from_payload(data: Any) -> TraceResult:
         extraction_mode=_opt_text(data.get("extraction_mode")) or "binary",
         extraction_warning=_opt_text(data.get("extraction_warning")) or "",
         grid_spec=grid_spec,
+        lines=_whole(_polygons_from_payload(lines)),
     )

@@ -97,12 +97,15 @@ const answers = {
     return ask('model', { stl, settings: fields(form) }, [stl]);
   },
   '/trace/from-grid': (form) => ask('grid', fields(form)),
-  async '/stl/generate'(form) {
-    const trace = JSON.parse(await form.get('trace').text());
-    const { stl, info } = await ask('cutter', { trace, settings: fields(form) });
-    return { blob: new Blob([stl], { type: 'model/stl' }), info };
-  },
+  '/stl/generate': (form) => build('cutter', form),
+  '/stl/stamp': (form) => build('stamp', form),
 };
+
+async function build(kind, form) {
+  const trace = JSON.parse(await form.get('trace').text());
+  const { stl, info } = await ask(kind, { trace, settings: fields(form) });
+  return { blob: new Blob([stl], { type: 'model/stl' }), info };
+}
 
 /** Whether this browser can do the job itself. */
 export async function handles(url) {

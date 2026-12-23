@@ -58,7 +58,7 @@ export function gridCutter(lattice, s) {
 
 /** One closed mesh around everything the slabs cover. All of them share one
  * set of flat triangles, and each layer says which of those are solid. */
-function stack(slabs) {
+export function stack(slabs) {
   const round = (z) => Math.round(z * 1e4) / 1e4;
   slabs = slabs.map((s) => ({ shape: s.shape, z0: round(s.z0), z1: round(s.z1) })).filter((s) => s.z1 > s.z0 && s.shape.area > 0);
   const heights = [...new Set(slabs.flatMap((s) => [s.z0, s.z1]))].sort((a, b) => a - b);

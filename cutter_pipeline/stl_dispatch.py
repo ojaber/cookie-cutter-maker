@@ -8,6 +8,7 @@ import numpy as np
 from shapely import affinity
 
 from cutter_pipeline.lattice_cutter import lattice_height_mm, lattice_to_cookie_cutter_stl
+from cutter_pipeline.stamp import NO_LINES, stamp_to_stl
 from cutter_pipeline.stl_cutter import polygon_to_cookie_cutter_stl
 from cutter_pipeline.trace_outline import TraceResult
 
@@ -46,7 +47,13 @@ def _mirrored(traced: TraceResult) -> TraceResult:
         x_lines = [x0 + x1 - x for x in reversed(traced.lattice.x_lines)]
         return replace(traced, lattice=replace(traced.lattice, x_lines=x_lines))
     if traced.polygon is not None:
-        return replace(traced, polygon=affinity.scale(traced.polygon, xfact=-1, origin="center"))
+        x0, _, x1, _ = traced.polygon.bounds
+        flip = [-1, 0, 0, 1, x0 + x1, 0]
+        return replace(
+            traced,
+            polygon=affinity.affine_transform(traced.polygon, flip),
+            lines=[affinity.affine_transform(g, flip) for g in traced.lines],
+        )
     return traced
 
 
@@ -126,3 +133,33 @@ def generate_stl_from_trace(
     if not drop_holes:
         meta.update(holes_kept=holes.kept, holes_left_out=holes.left_out)
     return meta
+
+
+def generate_stamp_from_trace(
+    traced: TraceResult,
+    stl_path: str,
+    *,
+    target_width_mm: float = 95.0,
+    depth_mm: float = 2.0,
+    cleanup_mm: float = 0.5,
+    tip_smooth_mm: float = 0.6,
+    drop_holes: bool = True,
+    mirror: bool = False,
+    **_cutter_only,
+) -> dict:
+    """Build the stamp that fits the cutter these same settings make."""
+    if traced.polygon is None or not traced.lines:
+        raise ValueError(NO_LINES)
+    if mirror:
+        traced = _mirrored(traced)
+    stamp_to_stl(
+        traced.polygon,
+        traced.lines,
+        stl_path,
+        target_width_mm=target_width_mm,
+        depth_mm=depth_mm,
+        cleanup_mm=cleanup_mm,
+        tip_smooth_mm=tip_smooth_mm,
+        keep_holes=not drop_holes,
+    )
+    return _footprint_mm(stl_path)

@@ -19,7 +19,7 @@ import trimesh
 from PIL import Image
 
 from cutter_pipeline.grid_spec import build_grid_trace, grid_size_mm
-from cutter_pipeline.stl_dispatch import generate_stl_from_trace
+from cutter_pipeline.stl_dispatch import generate_stamp_from_trace, generate_stl_from_trace
 from cutter_pipeline.stl_extractor import extract_outline_from_stl
 from cutter_pipeline.trace_meta import (
     trace_result_from_dict,
@@ -146,10 +146,23 @@ def build_cutter(trace: dict[str, Any], stl_path: str, width_mm: float, settings
     return _build(trace_result_from_dict(trace), stl_path, width_mm, settings)
 
 
-def build_cutter_from_upload(raw: bytes, stl_path: str, width_mm: float, settings: dict[str, Any]) -> dict[str, Any]:
-    """The same for a trace a client posted, which is checked before use."""
+def build_stamp(trace: dict[str, Any], stl_path: str, width_mm: float, settings: dict[str, Any]) -> dict[str, Any]:
+    """The same for the stamp that goes with the cutter."""
+    return generate_stamp_from_trace(trace_result_from_dict(trace), stl_path, target_width_mm=width_mm, **settings)
+
+
+def _posted_trace(raw: bytes) -> TraceResult:
+    """A trace that came from a client, which is checked before use."""
     try:
         payload = json.loads(raw)
     except (ValueError, RecursionError):
         raise ValueError("Invalid trace: not JSON.") from None
-    return _build(trace_result_from_payload(payload), stl_path, width_mm, settings)
+    return trace_result_from_payload(payload)
+
+
+def build_cutter_from_upload(raw: bytes, stl_path: str, width_mm: float, settings: dict[str, Any]) -> dict[str, Any]:
+    return _build(_posted_trace(raw), stl_path, width_mm, settings)
+
+
+def build_stamp_from_upload(raw: bytes, stl_path: str, width_mm: float, settings: dict[str, Any]) -> dict[str, Any]:
+    return generate_stamp_from_trace(_posted_trace(raw), stl_path, target_width_mm=width_mm, **settings)

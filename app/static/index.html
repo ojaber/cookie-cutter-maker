@@ -4,11 +4,16 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Cookie Cutter Maker — turn pictures into 3D-printable cutters</title>
-  <meta name="description" content="Upload an image, logo, photo or 3D model and download a ready-to-print cookie cutter STL. Free, runs entirely on this server." />
+  <meta name="description" content="Turn a picture, a word or a 3D model into a cookie cutter to 3D print, with a matching stamp. Free, no sign-up." />
   <meta property="og:title" content="Cookie Cutter Maker" />
   <meta property="og:description" content="Turn any picture into a 3D-printable cookie cutter." />
   <meta property="og:type" content="website" />
-  <meta property="og:image" content="/static/dino.png" />
+  <!-- Apps that show a preview of a shared link need the whole address. -->
+  <meta property="og:url" content="https://cookie-cutter-maker-omars-projects-468ebb89.vercel.app/" />
+  <meta property="og:image" content="https://cookie-cutter-maker-omars-projects-468ebb89.vercel.app/static/share.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
   <meta name="color-scheme" content="light dark" />
   <meta name="theme-color" content="#f7f4ee" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#17130f" media="(prefers-color-scheme: dark)" />
@@ -413,6 +418,13 @@
 
     /* ── 3D viewer ─────────────────────────────────────────────────────── */
     .viewer-card { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
+    .viewer-head { display: flex; align-items: center; justify-content: space-between; min-height: 30px; }
+    .parts { display: flex; gap: 2px; padding: 3px; background: var(--surface-3); border-radius: 9px; }
+    .parts button {
+      border: 0; background: none; color: var(--text-2); font: inherit; font-size: 12.5px; font-weight: 650;
+      padding: 4px 12px; border-radius: 7px; cursor: pointer;
+    }
+    .parts button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.14); }
     .viewer-card h3 { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .7px; color: var(--text-3); }
     .viewer-wrap {
       position: relative; border: 1px solid var(--border); border-radius: 13px; overflow: hidden;
@@ -539,6 +551,7 @@
       .viewer-turn { display: block; }
 
       .check-row label { min-height: 44px; }
+      .parts button { min-height: 38px; padding: 4px 16px; }
       input[type="checkbox"] { width: 22px; height: 22px; }
 
       .dl-minor { gap: 10px 18px; }
@@ -811,6 +824,11 @@
             </div>
             <input id="wall" type="range" min="0.8" max="2.0" value="1.4" step="0.1"/>
           </div>
+          <div class="check-row" id="stampGroup" hidden>
+            <label><input id="stamp" type="checkbox" checked />
+              Add a stamp for the lines inside
+            </label>
+          </div>
 
           <details class="hint" id="advancedDetails" style="margin-top:18px;">
             <summary>More settings</summary>
@@ -896,6 +914,15 @@
                 </div>
                 <input id="tipSmooth" type="range" min="0" max="2" value="0.6" step="0.1"/>
               </div>
+              <div class="field" id="stampDepthGroup" hidden>
+                <div class="field-head">
+                  <label for="stampDepth">Stamp depth</label>
+                  <span class="spacer"></span>
+                  <input class="val" id="stampDepthVal" type="text" inputmode="decimal" autocomplete="off" />
+                  <span class="unit">mm</span>
+                </div>
+                <input id="stampDepth" type="range" min="1" max="4" value="2" step="0.5"/>
+              </div>
               <div class="check-row" id="keepHolesGroup">
                 <label><input id="keepHoles" type="checkbox" />
                   Keep holes
@@ -919,12 +946,19 @@
             <h3 id="resultTitle">Ready to print 🎉</h3>
             <p class="micro" id="sizeSummary"></p>
             <p class="micro" id="holeNote" hidden></p>
+            <p class="micro" id="stampNote" hidden></p>
             <div class="dl-row" id="links"></div>
           </div>
         </div>
 
         <aside class="viewer-card">
-          <h3>3D preview</h3>
+          <div class="viewer-head">
+            <h3>3D preview</h3>
+            <div class="parts" id="parts" role="group" aria-label="3D preview" hidden>
+              <button type="button" data-part="cutter">Cutter</button>
+              <button type="button" data-part="stamp">Stamp</button>
+            </div>
+          </div>
           <div class="viewer-wrap" id="viewerWrap">
             <canvas id="stlCanvas"></canvas>
             <div class="viewer-placeholder" id="viewerPlaceholder">
@@ -1074,6 +1108,7 @@ bindRange('thr', 'thrVal');
 bindRange('simp', 'simpVal');
 bindRange('smooth', 'smoothVal', (v) => Number(v).toFixed(1));
 bindRange('tipSmooth', 'tipSmoothVal', (v) => Number(v).toFixed(1));
+bindRange('stampDepth', 'stampDepthVal', (v) => Number(v).toFixed(1));
 
 // The slider holds a share of the cookie's longer side, so the border grows and
 // shrinks with the cookie. People think in millimetres, so show those.
@@ -1344,7 +1379,7 @@ const STL_SETTING_IDS = [
   'width', 'height', 'wall', 'name',
   'bottomWall', 'cuttingWallH',
   'flangeH', 'flangeOut', 'flangeChamfer', 'flangeCornerRadius', 'flangeAllLines',
-  'tipSmooth', 'keepHoles', 'mirror',
+  'tipSmooth', 'keepHoles', 'mirror', 'stamp', 'stampDepth',
 ];
 let stlStale = false;
 
@@ -1436,7 +1471,7 @@ function applyTopologyResponse(data, sourceKind) {
 // changes what Generate builds), the trace, and the settings it was traced
 // with. `cutter` is the last cutter built from it.
 let current = null;   // { source, data, trace, svg, traceKey }
-let cutter = null;    // { stl: Blob, name, info, stlKey, size }
+let cutter = null;    // { stl: Blob, stamp: Blob or null, stampNote, name, info, stlKey, size }
 
 function traceSettingsKey() {
   return JSON.stringify(TRACE_SETTING_IDS.map((id) => $(id).value));
@@ -1444,6 +1479,7 @@ function traceSettingsKey() {
 function stlSettingsKey() {
   const fd = new FormData();
   stlParams(fd);
+  if (wantsStamp()) stampParams(fd);
   return JSON.stringify([...fd.entries()]);
 }
 function sameGridSpec(a, b) {
@@ -1478,13 +1514,14 @@ function showSourcePreview() {
 }
 
 // The outline as the cookie will come out with the current settings. The server
-// sends it filled in and the right way round. With a border on it, the preview
-// also shows the drawing, which is not part of what gets cut.
+// sends it filled in and the right way round. The preview also shows what gets
+// stamped into it, or else the drawing a border was put round.
+const ringPath = (ring) => `M${ring.map((p) => p.join(',')).join('L')}Z`;
 function outlineSvg(entry, preview = false) {
   const polygon = entry.trace.polygon;
   const holes = $('keepHoles').checked && polygon && polygon.type === 'Polygon' ? polygon.coordinates.slice(1) : [];
   const mirror = $('mirror').checked;
-  const drawing = preview ? entry.data.drawing : '';
+  const inside = preview && (wantsStamp(entry) ? entry.trace.lines.flat().map(ringPath).join('') : entry.data.drawing);
   if (!entry.svg || (!holes.length && !mirror && !preview)) return entry.svg;
   const doc = new DOMParser().parseFromString(entry.svg, 'image/svg+xml');
   const [left, , width, height] = doc.documentElement.getAttribute('viewBox').split(' ').map(Number);
@@ -1502,11 +1539,9 @@ function outlineSvg(entry, preview = false) {
     path.setAttribute('fill-rule', 'evenodd');
     group.appendChild(path);
   };
-  if (drawing) {
-    group.querySelector('path').setAttribute('fill', '#e9c79a');
-    addPath(drawing, '#4a2f1b');
-  }
-  for (const ring of holes) addPath(`M${ring.map((p) => p.join(',')).join('L')}Z`, 'white');
+  if (preview && polygon) group.querySelector('path').setAttribute('fill', '#e9c79a');
+  if (inside) addPath(inside, '#4a2f1b');
+  for (const ring of holes) addPath(ringPath(ring), 'white');
   if (mirror) {
     group.setAttribute('transform', `translate(${2 * left + width},0) scale(-1,1) ${group.getAttribute('transform')}`);
   }
@@ -1521,18 +1556,42 @@ function showOutlinePreview() {
   }
 }
 
-for (const id of ['mirror', 'keepHoles']) {
+for (const id of ['mirror', 'keepHoles', 'stamp']) {
   $(id).addEventListener('change', () => { if (current) showOutlinePreview(); });
+}
+
+/* ── The stamp ────────────────────────────────────────────────────────── */
+// A second piece that presses the lines inside a drawing into the cookie.
+const hasLines = (entry) => !!(entry && entry.trace.lines && entry.trace.lines.length);
+const wantsStamp = (entry = current) => hasLines(entry) && $('stamp').checked;
+
+function showStampSettings() {
+  $('stampGroup').hidden = !hasLines(current);
+  $('stampDepthGroup').hidden = !wantsStamp();
+}
+$('stamp').addEventListener('change', showStampSettings);
+
+// Which of the two the 3D preview shows.
+function showPart(part) {
+  $('parts').hidden = !(cutter && cutter.stamp);
+  for (const button of $('parts').children) button.setAttribute('aria-pressed', button.dataset.part === part);
+  showInViewer(part === 'stamp' ? cutter.stamp : cutter.stl, part);
+}
+for (const button of $('parts').children) button.addEventListener('click', () => showPart(button.dataset.part));
+
+function setStampNote(text) {
+  $('stampNote').textContent = text ? `No stamp. ${text}` : '';
+  $('stampNote').hidden = !text;
 }
 
 // The viewer keeps its own URL; the old one is released a little later so a
 // load that is still reading it is not cut off.
 let viewerUrl = null;
-function showInViewer(blob, isSourceModel) {
+function showInViewer(blob, what) {   // 'cutter', 'stamp' or 'model'
   const old = viewerUrl;
   viewerUrl = URL.createObjectURL(blob);
   if (old) setTimeout(() => URL.revokeObjectURL(old), 30000);
-  loadStl(viewerUrl, isSourceModel);
+  loadStl(viewerUrl, what);
 }
 
 function clearViewer() {
@@ -1639,6 +1698,7 @@ async function buildDownloads(c, entry = current) {
   const svgBlob = entry.svg ? new Blob([outlineSvg(entry)], { type: 'image/svg+xml' }) : null;
   const sourceFile = entry.source.file || null;
   const zipEntries = [{ name: `${c.name}.stl`, blob: c.stl }];
+  if (c.stamp) zipEntries.push({ name: `${c.name}-stamp.stl`, blob: c.stamp });
   if (svgBlob) zipEntries.push({ name: `${c.name}.svg`, blob: svgBlob });
   if (sourceFile) {
     // An upload can share the cutter's name (cookie_cutter.stl in, cookie_cutter.stl
@@ -1660,10 +1720,14 @@ async function buildDownloads(c, entry = current) {
     el.download = filename;   // blob: URLs carry no name of their own
     return el;
   };
-  const stlA = document.createElement('a');
-  stlA.className = 'btn btn-primary';
-  stlA.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 5-5m-5 5-5-5"/><path d="M4 21h16"/></svg> Download STL';
-  links.appendChild(addLink(stlA, c.stl, `${c.name}.stl`));
+  const addStl = (label, blob, filename) => {
+    const a = document.createElement('a');
+    a.className = 'btn btn-primary';
+    a.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 5-5m-5 5-5-5"/><path d="M4 21h16"/></svg> ${label}`;
+    links.appendChild(addLink(a, blob, filename));
+  };
+  addStl(c.stamp ? 'Download cutter' : 'Download STL', c.stl, `${c.name}.stl`);
+  if (c.stamp) addStl('Download stamp', c.stamp, `${c.name}-stamp.stl`);
 
   const zipA = document.createElement('a');
   zipA.className = 'btn btn-secondary';
@@ -1849,6 +1913,10 @@ function stlParams(fd) {
   fd.append('keep_holes', $('keepHoles').checked);
   fd.append('mirror', $('mirror').checked);
 }
+function stampParams(fd) {
+  fd.set('name', `${safeName()}-stamp`);
+  fd.append('stamp_h_mm', $('stampDepth').value);
+}
 
 // Disable a button while its request runs so double-clicks don't queue
 // duplicate work on the server.
@@ -1976,12 +2044,14 @@ function setCurrent(entry) {
   applyTopologyResponse(entry.data, entry.source.text ? 'text' : entry.source.kind);
   applySize(entry);
   applyBorder(entry);
+  showStampSettings();
+  $('parts').hidden = true;
   showSourcePreview();
   showOutlinePreview();
   showSourceChanged();
   $('btnStartOver').hidden = false;
   if (entry.restored) return;   // it is saved already, and may have a cutter to show
-  if (entry.source.kind === 'stl') showInViewer(entry.source.file, true);
+  if (entry.source.kind === 'stl') showInViewer(entry.source.file, 'model');
   else if (stlMesh) setViewerStale(true);   // the mesh on screen is from the old outline
   keepShape(entry);
 }
@@ -1993,6 +2063,8 @@ function clearCurrent() {
   cutter = null;
   buildDownloads(null);
   clearViewer();
+  showStampSettings();
+  $('parts').hidden = true;
   setPreviewPlaceholder('svgPreview', '');
   setTopologyBadge(null);
   setGridHint('');
@@ -2095,13 +2167,13 @@ function keepShape(entry) {
 function keepCutter(made) {
   inTurn(async () => {
     keepSettings();
-    const stl = await made.stl.arrayBuffer();
+    const stl = await made.stl.arrayBuffer(), stamp = made.stamp && await made.stamp.arrayBuffer();
     if (paused || cutter !== made) return;
     const { file } = current.source;
     if (file && file.size > KEEP_MAX_BYTES) return;   // no use without its shape
     await openFiles((files) => {
       if (stl.byteLength > KEEP_MAX_BYTES) files.delete('cutter');
-      else files.put({ ...made, stl }, 'cutter');
+      else files.put({ ...made, stl, stamp }, 'cutter');
     });
   });
 }
@@ -2153,14 +2225,16 @@ async function putBack(kept, shape, made) {
   $('advancedDetails').open = kept.more;
   if (!shape) return;
   if (!made) {
-    if (shape.source.kind === 'stl') showInViewer(current.source.file, true);
+    if (shape.source.kind === 'stl') showInViewer(current.source.file, 'model');
     return;
   }
-  cutter = { ...made, stl: new Blob([made.stl], { type: 'model/stl' }) };
+  const file = (bytes) => new Blob([bytes], { type: 'model/stl' });
+  cutter = { ...made, stl: file(made.stl), stamp: made.stamp ? file(made.stamp) : null };
   $('sizeSummary').textContent = made.size;
   setHoleNote(made.info);
+  setStampNote(made.stampNote);
   setPill(3, 'Done ✓', 'ok');
-  showInViewer(cutter.stl, false);
+  showPart('cutter');
   if (await buildDownloads(cutter) && (sourceChanged() || stlSettingsKey() !== made.stlKey)) markStlDirty();
 }
 
@@ -2349,22 +2423,30 @@ $('btnRun').addEventListener('click', () => withBusy($('btnRun'), async () => {
     }
 
     const built = current;
-    const stlKey = stlSettingsKey();
+    const stlKey = stlSettingsKey(), withStamp = wantsStamp();
     const name = safeName();
     const fd = new FormData();
     fd.append('trace', new Blob([JSON.stringify(built.trace)], { type: 'application/json' }), 'trace.json');
     stlParams(fd);
-    const { blob, info } = await postForm('/stl/generate', fd, { as: 'blob', onWaking: wakingAlert('alert3') });
+    const stampFd = new FormData();   // of the settings as they are now
+    for (const [key, value] of fd) stampFd.append(key, value);
+    stampParams(stampFd);
+    const opts = { as: 'blob', onWaking: wakingAlert('alert3') };
+    const { blob, info } = await postForm('/stl/generate', fd, opts);
+    // A cutter without its stamp is still a cutter.
+    const { blob: stamp = null, note: stampNote = '' } = withStamp
+      ? await postForm('/stl/stamp', stampFd, opts).catch((e) => ({ note: e.message })) : {};
     if (current !== built) return;   // a new shape arrived meanwhile — this cutter is for the old one
     clearAlert('alert3');
 
-    cutter = { stl: blob, name, info, stlKey };
+    cutter = { stl: blob, stamp, stampNote, name, info, stlKey };
     setSizeSummary(info);
     setHoleNote(info);
+    setStampNote(stampNote);
     cutter.size = $('sizeSummary').textContent;
     keepCutter(cutter);
     if (!(await buildDownloads(cutter, built))) return;   // replaced while the ZIP was built
-    showInViewer(blob, false);
+    showPart('cutter');
     setPill(3, 'Done ✓', 'ok');
     // A setting changed while the cutter was being built is not in it.
     if (stlSettingsKey() !== stlKey) markStlDirty();
@@ -2464,13 +2546,13 @@ function tuneControlsForPointer() {
 
 /* Turning the model on a touch screen: tap to start, Done to stop. */
 let turning = false;
-let viewerShowsSource = false;
+let viewerShows = 'cutter';
 
 function showViewerHint() {
   const touch = window.matchMedia('(pointer: coarse)').matches;
   const how = !touch ? 'Drag to rotate · scroll to zoom'
     : turning ? 'Drag to rotate · pinch to zoom' : '';
-  const what = viewerShowsSource ? 'Your model.' : '';
+  const what = { model: 'Your model.', stamp: 'Backwards, like every stamp.' }[viewerShows];
   $('stlStatus').textContent = [what, how].filter(Boolean).join(' ');
 }
 
@@ -2607,6 +2689,18 @@ function smoothNormals(geom) {
   geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
 }
 
+// The lines of a stamp stand on a plate. Make them as easy to see as they are
+// on the cookie.
+const STAMP_PLATE_MM = 3;
+function darkenLines(geom) {
+  const pos = geom.attributes.position.array, shade = new Float32Array(pos.length);
+  for (let i = 0; i < pos.length; i += 9) {
+    const top = Math.max(pos[i + 2], pos[i + 5], pos[i + 8]);
+    shade.fill(top > STAMP_PLATE_MM + 0.01 ? 0.4 : 1, i, i + 9);
+  }
+  geom.setAttribute('color', new THREE.BufferAttribute(shade, 3));
+}
+
 function fitCameraToObject(obj) {
   if (!obj || !camera || !controls || !renderer) return;
   const box = new THREE.Box3().setFromObject(obj);
@@ -2633,7 +2727,7 @@ function fitCameraToObject(obj) {
   controls.update();
 }
 
-async function loadStl(url, isSourceModel) {
+async function loadStl(url, what) {
   const status = $('stlStatus');
   try {
     status.textContent = 'Loading 3D preview…';
@@ -2641,6 +2735,7 @@ async function loadStl(url, isSourceModel) {
     if (!renderer && !initStlViewer()) return;
     const loader = new THREE.STLLoader();
     loader.load(url, (geom) => {
+      if (url !== viewerUrl) return;   // another one was asked for meanwhile
       if (stlMesh) {
         scene.remove(stlMesh);
         stlMesh.geometry.dispose();
@@ -2656,11 +2751,16 @@ async function loadStl(url, isSourceModel) {
         side: THREE.DoubleSide,
       });
       smoothNormals(geom);
+      if (what === 'stamp') {
+        darkenLines(geom);
+        mat.vertexColors = true;
+      }
       stlMesh = new THREE.Mesh(geom, mat);
       // The file stands on its rim, ready to print, and is mirrored seen from
       // above. Turned over it is the way it is used, and matches the picture.
-      if (isSourceModel) stlMesh.rotation.set(-Math.PI / 2, 0, 0);
-      else stlMesh.rotation.set(Math.PI / 2, 0, Math.PI);
+      // A stamp turned over would only show its back.
+      if (what === 'cutter') stlMesh.rotation.set(Math.PI / 2, 0, Math.PI);
+      else stlMesh.rotation.set(-Math.PI / 2, 0, 0);
       scene.add(stlMesh);
 
       const box = new THREE.Box3().setFromObject(stlMesh);
@@ -2674,8 +2774,8 @@ async function loadStl(url, isSourceModel) {
       fitCameraToObject(stlMesh);
 
       $('viewerPlaceholder').style.display = 'none';
-      setViewerStale(!isSourceModel && stlStale);
-      viewerShowsSource = isSourceModel;
+      setViewerStale(what !== 'model' && stlStale);
+      viewerShows = what;
       setTurning(turning);
     }, undefined, () => {
       status.textContent = 'Could not load the 3D preview. The download still works.';

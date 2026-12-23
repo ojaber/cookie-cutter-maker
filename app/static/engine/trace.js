@@ -6,6 +6,7 @@ import { extent, findContours, GREY_STAIRS, pointInside, smoothContour, STAIRS }
 import { PictureError } from './errors.js';
 import { doubledArea, largest, line, polygon } from './geometry.js';
 import { gridHint, latticeSvg, similarLoops, tryLattice, findLattice } from './grid.js';
+import { linesInside } from './lines.js';
 import { blurPicture, foreground, label, SeparatePieces, splitChannels, toGray, trimDarkBars } from './pixels.js';
 
 // How far a simplified outline may stray, as a share of the picture.
@@ -185,6 +186,8 @@ export function tracePicture({ rgba, w: width, h: height, scale = 1 }, settings)
   if (single.unjoined && notDashes) throw notDashes;
   if (single.warning) warnings.push(single.warning);
   traced.outline = single.outline;
+  // A photo has shading everywhere, and none of it is a line.
+  if (mode !== 'complex') traced.lines = linesInside(gray, w, h, single.outline, (c) => toPolygon(c, w, h, simplify, GREY_STAIRS));
   traced.extraction_warning = warnings.join(' ');
   return { traced, svg: single.svg, border: single.border, drawing: single.drawing };
 }
