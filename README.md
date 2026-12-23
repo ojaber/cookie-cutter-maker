@@ -67,14 +67,16 @@ Pieces too far apart to join are left out, and the page says so.
 Holes in the shape are filled in unless you turn on "Keep holes", which adds a
 wall around each hole and flat bars across the grip side to hold it.
 
-The browser does the work. `app/static/engine` holds JavaScript versions of the
-steps in `cutter_pipeline`, so pictures and models stay on your device, nobody
-waits in a queue, and the page runs from any static host. The server steps in
-where the browser can't load the engine. Add `?engine=server` to the address to
-use the server for everything.
+The shapes can be made in two places. The server uses the Python in
+`cutter_pipeline`. The browser uses JavaScript versions of the same steps, in
+`app/static/engine`: pictures and models stay on your device, nobody waits in a
+queue, and the page can be plain files. Where the site uses the browser, the
+server takes over if the engine can't load. Add `?engine=browser` or
+`?engine=server` to the address to compare them.
 
+A change to one version has to be made in the other too.
 `tests/test_browser_engine.py` checks that both make the same cutters. It needs
-Node. A change to one version has to be made in the other too.
+Node.
 
 ## Four ways to make a shape
 
@@ -207,6 +209,17 @@ Three things to know about the free plan:
 - **The disk is ephemeral**, which does not matter: the app never writes
   anything that has to survive. Your source, outline and cutter live in the
   browser tab, so a restart in the middle of a session loses nothing.
+
+### Two sites from one repository
+
+Every push to `main` updates both, if both hosts are connected to the repo:
+
+- **Vercel** gets the browser version, as plain files that never sleep.
+  `vercel.json` sets it up. Work it can't do in an old browser goes to the
+  Render address in that file, so change it if yours differs.
+- **Render** gets the server version, as above.
+
+Vercel also publishes a trial copy of every other branch.
 
 For photo AI and no sleeping, any container or Python host works: Cloud Run,
 Fly.io, Railway, a small VPS. Use the full `requirements.txt` and the

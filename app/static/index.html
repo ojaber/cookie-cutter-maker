@@ -987,10 +987,9 @@ function unlockSteps() {
   }
 }
 
-/* ── Server features ──────────────────────────────────────────────────── */
-fetch('/features').then((r) => r.json()).then((f) => {
-  $('tabPrompt').hidden = !f.image_generation;
-}).catch(() => {});
+/* ── What this copy of the site can do ────────────────────────────────── */
+const features = fetch('/features').then((r) => r.json()).catch(() => ({}));
+features.then((f) => { $('tabPrompt').hidden = !f.image_generation; });
 
 /* ── Range bindings ───────────────────────────────────────────────────── */
 function bindRange(id, outId, fmt = (v) => v) {
@@ -1556,10 +1555,13 @@ function setHoleNote(info) {
 // a small instance — keep the client timeout generous.
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// The browser makes the shapes itself. The server takes over if it can't, or
-// if the address ends in "?engine=server".
-const engine = new URLSearchParams(location.search).get('engine') === 'server'
-  ? null : import('/static/engine/client.js').catch(() => null);
+// Shapes are made by the server, or by the browser where the site says so.
+// There the server takes over if the browser can't. To compare the two, end
+// the address in "?engine=server" or "?engine=browser".
+const engine = features.then((f) => {
+  const wanted = new URLSearchParams(location.search).get('engine') || f.engine;
+  return wanted === 'browser' ? import('/static/engine/client.js') : null;
+}).catch(() => null);
 
 async function postFormOnce(url, formData, timeoutMs, as) {
   const controller = new AbortController();
