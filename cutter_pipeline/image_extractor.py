@@ -398,7 +398,7 @@ def extract_foreground_mask(
         mask = extract_mask_dashed(gray, threshold=threshold)
         if not mask.any():
             raise ValueError(
-                "The gaps in this dashed line are too wide. Try a solid line."
+                "This picture is in many separate pieces. Try one joined-up shape."
             )
         # Soften the pixel-scale jaggies left by binary erosion so the
         # downstream find_contours produces a smooth curve. The 0.5

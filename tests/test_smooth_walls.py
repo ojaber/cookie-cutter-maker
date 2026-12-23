@@ -67,6 +67,20 @@ def test_a_slanted_edge_is_traced_straight(tmp_path):
     assert outline.hausdorff_distance(square) < 0.002
 
 
+def test_smoothing_keeps_points_and_small_teeth(tmp_path):
+    """Taking the stairs out must not blunt the picture's own detail."""
+    corners = [
+        (500 + r * math.cos(i * math.pi / 16), 500 + r * math.sin(i * math.pi / 16))
+        for i, r in enumerate([450, 330] * 16)
+    ]
+    big = Image.new("L", (4000, 4000), 255)
+    ImageDraw.Draw(big).polygon([(4 * x, 4 * y) for x, y in corners], fill=0)
+    big.resize((1000, 1000), Image.LANCZOS).save(tmp_path / "star.png")
+    outline = trace_png_to_polygon(str(tmp_path / "star.png"), str(tmp_path / "s.svg"), smooth_radius=0.0).polygon
+    missed = [outline.exterior.distance(Point(1 - x / 1000, 1 - y / 1000)) for x, y in corners]
+    assert max(missed) < 0.0022   # about two pixels, at the tip of a point
+
+
 def test_the_example_cutter_is_smooth_and_clean(tmp_path):
     traced = trace_png_to_polygon(str(ROOT / "app/static/dino.png"), str(tmp_path / "d.svg"), smooth_radius=1.0)
     generate_stl_from_trace(traced, str(tmp_path / "d.stl"), **UI)

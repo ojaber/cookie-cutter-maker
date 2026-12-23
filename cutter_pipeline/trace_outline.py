@@ -55,14 +55,20 @@ def _svg_from_coords(coords: list[tuple[float, float]]) -> str:
     return d
 
 
-def smooth_contour(contour: np.ndarray) -> np.ndarray:
+# How far smoothing may move a line, in pixels. An edge traced from its grey
+# pixels has hardly any stairs, so it needs less room than a black and white one.
+_STAIRS = 0.7
+_GREY_STAIRS = 0.3
+
+
+def smooth_contour(contour: np.ndarray, limit: float = _STAIRS) -> np.ndarray:
     """Take the pixel stairs out of a traced contour.
 
     A contour runs along pixel edges, so a slanted line comes out as stairs,
     and those would show in the wall. Averaging along the line removes them,
-    and the flatter the line, the longer the stretch that takes. A longer
-    stretch is only used where it moves the line by less than a pixel, which
-    keeps corners and small curves where they are.
+    and the flatter the line, the longer the stretch that takes. A stretch is
+    only used where it moves the line by less than ``limit``, which keeps
+    points, corners and small curves where they are.
     """
     if len(contour) < 8 or not np.array_equal(contour[0], contour[-1]):
         return contour   # cut off by the edge of the picture
@@ -70,12 +76,11 @@ def smooth_contour(contour: np.ndarray) -> np.ndarray:
     def averaged(values: np.ndarray, reach: float) -> np.ndarray:
         return ndimage.gaussian_filter1d(values, reach, axis=0, mode="wrap")
 
-    ring = contour[:-1]
-    smooth = averaged(ring, 1.5)
-    for reach in (4.0, 10.0):
+    smooth = ring = contour[:-1]
+    for reach in (1.5, 4.0, 10.0):
         flatter = averaged(ring, reach)
         moved = np.linalg.norm(flatter - smooth, axis=1)
-        use = averaged(np.clip((0.7 - moved) / 0.3, 0.0, 1.0), reach / 2)
+        use = averaged(np.clip(2 * (1 - moved / limit), 0.0, 1.0), max(reach / 2, 0.8))
         smooth = smooth + (flatter - smooth) * use[:, None]
     return np.vstack([smooth, smooth[:1]])
 
@@ -85,8 +90,9 @@ def _contour_to_polygon(
     w: int,
     h: int,
     simplify_epsilon: float,
+    stairs: float = _STAIRS,
 ) -> Polygon:
-    pts = smooth_contour(np.array(contour))
+    pts = smooth_contour(np.array(contour), stairs)
     y = h - pts[:, 0]
     x = w - pts[:, 1]
     norm = float(max(w, h))
@@ -230,13 +236,14 @@ def _trace_single(
     h: int,
     simplify_epsilon: float,
     svg_out_path: Path,
+    stairs: float = _STAIRS,
 ) -> tuple[Polygon, str, int]:
     contour, hole_contours, others = sort_contours(contours)
-    outline = _contour_to_polygon(contour, w, h, simplify_epsilon)
+    outline = _contour_to_polygon(contour, w, h, simplify_epsilon, stairs)
     holes = []
     for hole in hole_contours:
         try:
-            holes.append(_contour_to_polygon(hole, w, h, simplify_epsilon))
+            holes.append(_contour_to_polygon(hole, w, h, simplify_epsilon, stairs))
         except ValueError:
             continue   # too small to survive simplifying
     norm = float(max(w, h))
@@ -411,7 +418,13 @@ def trace_png(
         warning = f"Dark bars around the picture were left out. {warning}".strip()
 
     w, h = img.size
-    contours = measure.find_contours(binary.astype(float), 0.5)
+    if detected_mode == "binary":
+        # The grey pixels along an edge tell where in the pixel it runs.
+        contours = measure.find_contours(threshold - 0.5 - np.asarray(img.convert("L"), dtype=np.float32), 0.0)
+        stairs = _GREY_STAIRS
+    else:
+        contours = measure.find_contours(binary.astype(float), 0.5)
+        stairs = _STAIRS
     if not contours:
         raise ValueError("No shape found. Try a picture with more contrast.")
 
@@ -445,7 +458,7 @@ def trace_png(
                 extraction_warning=warning,
             )
 
-    poly, svg_path_d, others = _trace_single(contours, w, h, simplify_epsilon, svg_path)
+    poly, svg_path_d, others = _trace_single(contours, w, h, simplify_epsilon, svg_path, stairs)
     warning = f"{warning} {separate_shapes_warning(others)}".strip()
     return TraceResult(
         polygon=poly,
