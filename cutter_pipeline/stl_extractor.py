@@ -15,12 +15,15 @@ from skimage import measure
 
 from cutter_pipeline.lattice_extractor import LatticeDetectionError, extract_lattice_from_mask
 from cutter_pipeline.topology import grid_hint
+from cutter_pipeline import SIMPLIFY
 from cutter_pipeline.trace_outline import (
     TopologyParam,
     TraceResult,
     _write_lattice_svg,
     separate_shapes_warning,
+    smooth_contour,
     sort_contours,
+    with_holes,
     write_outline_svg,
 )
 
@@ -115,7 +118,7 @@ def _silhouette_polygon(proj: _Projection, simplify_epsilon: float) -> Polygon:
     if not contours:
         raise ValueError("Could not extract a valid outline from the STL.")
     contour = max(contours, key=lambda c: Polygon(c).area if len(c) >= 4 else 0.0)
-    line = LineString(proj.to_norm(contour)).simplify(simplify_epsilon, preserve_topology=True)
+    line = LineString(proj.to_norm(smooth_contour(contour))).simplify(simplify_epsilon, preserve_topology=True)
     poly = Polygon(list(line.coords)).buffer(0)
     if isinstance(poly, MultiPolygon):
         poly = max(poly.geoms, key=lambda g: g.area)
@@ -145,27 +148,51 @@ def _lattice_is_drawn(lattice, binary: np.ndarray, min_coverage: float = 0.8) ->
     return True
 
 
-def _is_cutter_on_its_rim(mesh: trimesh.Trimesh, proj: _Projection) -> bool:
-    """True for a cookie cutter standing the way it prints, rim down.
+def _cutting_end(mesh: trimesh.Trimesh, proj: _Projection) -> str | None:
+    """"top" for a cookie cutter standing the way it prints, rim down,
+    "bottom" for one lying the way it cuts, None for a model of anything else.
 
-    A cutter is turned over to cut, so seen from above it is the mirror image
-    of its cookie. A model of anything else already looks the way the cookie
-    should. A cutter is mostly empty from above, and its rim makes it widest at
-    the bottom.
+    You can see through a cutter, and its rim makes one end the widest.
     """
-    if proj.binary.sum() > 0.6 * proj.filled.sum():
-        return False
+    solid = proj.binary.sum() / proj.filled.sum()
+    if solid > 0.95:
+        return None
     z = mesh.vertices[:, 2]
     margin = 0.02 * float(np.ptp(z))
     bottom = np.ptp(mesh.vertices[z <= z.min() + margin][:, :2], axis=0)
     top = np.ptp(mesh.vertices[z >= z.max() - margin][:, :2], axis=0)
-    return bool((bottom > 1.01 * top).all())
+    if (bottom > 1.01 * top).all():
+        end = "top"
+    elif (top > 1.01 * bottom).all():
+        end = "bottom"
+    else:
+        return None
+    # Bars across the rim can hide most of the opening of a thin shape.
+    return end if solid <= 0.6 or _cut_shape(mesh, end) is not None else None
+
+
+def _cut_shape(mesh: trimesh.Trimesh, end: str) -> Polygon | None:
+    """The cookie a cutter makes, in ``geom`` units: the space inside its wall
+    just short of the cutting edge. None if the wall is not closed there."""
+    low, high = mesh.bounds
+    z = low[2] + (high[2] - low[2]) * (0.98 if end == "top" else 0.02)
+    section = mesh.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1])
+    if section is None:
+        return None
+    norm = float(max(high[:2] - low[:2]))
+    closed = [ring for ring in section.discrete if len(ring) > 3 and np.allclose(ring[0], ring[-1])]
+    loops = [Polygon((ring[:, :2] - low[:2]) / norm).buffer(0) for ring in closed]
+    loops = sorted((g for g in loops if g.geom_type == "Polygon" and g.area > 0), key=lambda g: -g.area)
+    if len(loops) < 2 or loops[1].area < 0.4 * loops[0].area or not loops[0].contains(loops[1]):
+        return None
+    # Any walls standing inside it cut holes.
+    return with_holes(Polygon(loops[1].exterior), [Polygon(g.exterior) for g in loops[2:]])
 
 
 def extract_outline_from_stl(
     stl_path: str,
     svg_out_path: str,
-    simplify_epsilon: float = 0.0008,
+    simplify_epsilon: float = SIMPLIFY,
     topology: TopologyParam = "auto",
 ) -> TraceResult:
     mesh = trimesh.load(stl_path, force="mesh")
@@ -177,8 +204,10 @@ def extract_outline_from_stl(
     proj = _project_mesh(mesh)
     binary = proj.binary
     # From here the raster shows the cookie, like a picture does.
-    is_cutter = _is_cutter_on_its_rim(mesh, proj)
-    if is_cutter:
+    end = _cutting_end(mesh, proj)
+    # A cutter on its rim is turned over to cut, so from above it is mirrored.
+    turned_over = end == "top"
+    if turned_over:
         binary = binary[:, ::-1]
     contours = measure.find_contours(binary.astype(float), 0.5)
     if not contours:
@@ -224,12 +253,15 @@ def extract_outline_from_stl(
                 extraction_warning="",
             )
 
-    # Prefer the exact face footprint. Fall back to the raster silhouette when
+    # A cutter's outside is its wall and rim. The cookie is what is inside.
+    # For anything else, prefer the exact face footprint. Fall back to the raster silhouette when
     # the faces barely cover it: a model of side walls only projects to slivers
     # (or nothing), and keeping the biggest sliver builds a junk cutter.
     silhouette = _silhouette_polygon(proj, simplify_epsilon)
-    poly = None
-    if proj.geom is not None:
+    poly = _cut_shape(mesh, end) if end else None
+    if poly is not None:
+        poly = poly.simplify(simplify_epsilon, preserve_topology=True).buffer(0)
+    elif proj.geom is not None:
         geom = proj.geom
         poly = max(geom.geoms, key=lambda g: g.area) if isinstance(geom, MultiPolygon) else geom
         poly = poly.simplify(simplify_epsilon, preserve_topology=True).buffer(0)
@@ -239,7 +271,7 @@ def extract_outline_from_stl(
             poly = None
     if poly is None:
         poly = silhouette
-    if not is_cutter:
+    if not turned_over:
         # Traces are held the way the cutter prints, which is mirrored.
         poly = affinity.scale(poly, xfact=-1, origin=(proj.span_x / 2, 0))
     svg_path_d = write_outline_svg(poly, proj.span_x, proj.span_y, svg_path)
@@ -258,5 +290,5 @@ def extract_outline_from_stl(
         svg_path=svg_path_d,
         svg_file=str(svg_path),
         extraction_mode="stl",
-        extraction_warning=separate_shapes_warning(others).replace("picture", "model"),
+        extraction_warning=separate_shapes_warning(others),
     )

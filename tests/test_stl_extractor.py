@@ -195,11 +195,12 @@ def test_bundled_example_models_trace(tmp_path):
     for name in ("dino", "911", "racecar", "drill"):
         mesh = trimesh.load(examples / f"{name}.stl", force="mesh")
         result = extract_outline_from_stl(str(examples / f"{name}.stl"), str(tmp_path / f"{name}.svg"))
+        # They are all cutters, so the outline is the cookie and not the rim.
+        walls = mesh.section(plane_origin=[0, 0, mesh.bounds.mean(axis=0)[2]], plane_normal=[0, 0, 1]).discrete
+        cookie = min((ring[:, :2] for ring in walls), key=lambda ring: np.ptp(ring[:, 0]))
         minx, miny, maxx, maxy = result.polygon.bounds
-        expected = mesh.extents[1] / mesh.extents[0]
-        assert (maxy - miny) / (maxx - minx) == pytest.approx(expected, rel=0.03), name
-        # A real silhouette, not the biggest of a few slivers.
-        assert result.polygon.area > 0.2, name
+        size = np.array([maxx - minx, maxy - miny]) * mesh.extents[:2].max()
+        assert size == pytest.approx(np.ptp(cookie, axis=0), abs=0.1), name
 
 
 def test_capped_model_with_a_big_hole_keeps_it(tmp_path):

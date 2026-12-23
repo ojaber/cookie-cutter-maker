@@ -9,10 +9,12 @@ from typing import Literal
 import numpy as np
 from PIL import Image, ImageFilter
 from shapely.geometry import LineString, MultiPolygon, Polygon
+from scipy import ndimage
 from skimage import measure
 
 logger = logging.getLogger(__name__)
 
+from cutter_pipeline import SIMPLIFY
 from cutter_pipeline.image_extractor import ImageMode, extract_foreground_mask
 from cutter_pipeline.lattice_extractor import LatticeDetectionError, extract_lattice_from_mask
 from cutter_pipeline.topology import Topology, TopologyMode, classify_topology, grid_hint, resolve_topology
@@ -53,13 +55,44 @@ def _svg_from_coords(coords: list[tuple[float, float]]) -> str:
     return d
 
 
+# How far smoothing may move a line, in pixels. An edge traced from its grey
+# pixels has hardly any stairs, so it needs less room than a black and white one.
+_STAIRS = 0.7
+_GREY_STAIRS = 0.3
+
+
+def smooth_contour(contour: np.ndarray, limit: float = _STAIRS) -> np.ndarray:
+    """Take the pixel stairs out of a traced contour.
+
+    A contour runs along pixel edges, so a slanted line comes out as stairs,
+    and those would show in the wall. Averaging along the line removes them,
+    and the flatter the line, the longer the stretch that takes. A stretch is
+    only used where it moves the line by less than ``limit``, which keeps
+    points, corners and small curves where they are.
+    """
+    if len(contour) < 8 or not np.array_equal(contour[0], contour[-1]):
+        return contour   # cut off by the edge of the picture
+
+    def averaged(values: np.ndarray, reach: float) -> np.ndarray:
+        return ndimage.gaussian_filter1d(values, reach, axis=0, mode="wrap")
+
+    smooth = ring = contour[:-1]
+    for reach in (1.5, 4.0, 10.0):
+        flatter = averaged(ring, reach)
+        moved = np.linalg.norm(flatter - smooth, axis=1)
+        use = averaged(np.clip(2 * (1 - moved / limit), 0.0, 1.0), max(reach / 2, 0.8))
+        smooth = smooth + (flatter - smooth) * use[:, None]
+    return np.vstack([smooth, smooth[:1]])
+
+
 def _contour_to_polygon(
     contour: np.ndarray,
     w: int,
     h: int,
     simplify_epsilon: float,
+    stairs: float = _STAIRS,
 ) -> Polygon:
-    pts = np.array(contour)
+    pts = smooth_contour(np.array(contour), stairs)
     y = h - pts[:, 0]
     x = w - pts[:, 1]
     norm = float(max(w, h))
@@ -129,7 +162,8 @@ def _write_lattice_svg(lattice, w: float, h: float, svg_out_path: Path) -> str:
         f'<polygon points="{x0:.6f},{y0:.6f} {x1:.6f},{y1:.6f} {x2:.6f},{y2:.6f} {x3:.6f},{y3:.6f}" '
         f'fill="none" stroke="#e6edf3" stroke-width="0.005"/>'
     )
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1">
+    width, height = w / norm, h / norm
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 {1 - height:.6f} {width:.6f} {height:.6f}">
   <rect width="1" height="1" fill="white"/>
   <g transform="translate(0,1) scale(1,-1)">
     {frame}
@@ -183,11 +217,8 @@ def sort_contours(contours: list[np.ndarray]) -> tuple[np.ndarray, list[np.ndarr
 def separate_shapes_warning(others: int) -> str:
     if not others:
         return ""
-    count = others + 1 if others < 10 else "many"
-    return (
-        f"Your picture has {count} separate shapes, and a cutter is one piece, so only the "
-        "biggest is used. Join them together in the picture, or make a cutter for each."
-    )
+    count = others + 1 if others < 10 else "Many"
+    return f"{count} separate shapes found. Only the biggest is used."
 
 
 def with_holes(outline: Polygon, holes: list[Polygon]) -> Polygon:
@@ -205,13 +236,14 @@ def _trace_single(
     h: int,
     simplify_epsilon: float,
     svg_out_path: Path,
+    stairs: float = _STAIRS,
 ) -> tuple[Polygon, str, int]:
     contour, hole_contours, others = sort_contours(contours)
-    outline = _contour_to_polygon(contour, w, h, simplify_epsilon)
+    outline = _contour_to_polygon(contour, w, h, simplify_epsilon, stairs)
     holes = []
     for hole in hole_contours:
         try:
-            holes.append(_contour_to_polygon(hole, w, h, simplify_epsilon))
+            holes.append(_contour_to_polygon(hole, w, h, simplify_epsilon, stairs))
         except ValueError:
             continue   # too small to survive simplifying
     norm = float(max(w, h))
@@ -295,8 +327,7 @@ def _load_for_tracing(png_path: str) -> tuple[Image.Image, float]:
             img.load()
     except (OSError, SyntaxError, EOFError) as exc:
         raise ValueError(
-            "That image could not be read. It may be damaged or only partly "
-            "downloaded. Try saving it again, or take a screenshot of it."
+            "That image could not be read. Save it again, or take a screenshot of it."
         ) from exc
     return img, scale
 
@@ -362,7 +393,7 @@ def trace_png(
     png_path: str,
     svg_out_path: str,
     threshold: int = 200,
-    simplify_epsilon: float = 0.0008,
+    simplify_epsilon: float = SIMPLIFY,
     smooth_radius: float = 0.0,
     extraction_mode: Literal["auto", "binary", "dashed", "simple_bg", "complex"] = "auto",
     delta_e_threshold: float = 28.0,
@@ -384,12 +415,18 @@ def trace_png(
         delta_e_threshold=delta_e_threshold,
     )
     if trimmed is not None:
-        warning = f"Ignored the dark bars around your picture. {warning}".strip()
+        warning = f"Dark bars around the picture were left out. {warning}".strip()
 
     w, h = img.size
-    contours = measure.find_contours(binary.astype(float), 0.5)
+    if detected_mode == "binary":
+        # The grey pixels along an edge tell where in the pixel it runs.
+        contours = measure.find_contours(threshold - 0.5 - np.asarray(img.convert("L"), dtype=np.float32), 0.0)
+        stairs = _GREY_STAIRS
+    else:
+        contours = measure.find_contours(binary.astype(float), 0.5)
+        stairs = _STAIRS
     if not contours:
-        raise ValueError("No contours found. Try adjusting threshold or extraction mode.")
+        raise ValueError("No shape found. Try a picture with more contrast.")
 
     detected: Topology | None = classify_topology(binary) if topology == "auto" else None
     resolved = resolve_topology(topology, binary)
@@ -421,7 +458,7 @@ def trace_png(
                 extraction_warning=warning,
             )
 
-    poly, svg_path_d, others = _trace_single(contours, w, h, simplify_epsilon, svg_path)
+    poly, svg_path_d, others = _trace_single(contours, w, h, simplify_epsilon, svg_path, stairs)
     warning = f"{warning} {separate_shapes_warning(others)}".strip()
     return TraceResult(
         polygon=poly,
@@ -444,7 +481,7 @@ def trace_png_to_polygon(
     png_path: str,
     svg_out_path: str,
     threshold: int = 200,
-    simplify_epsilon: float = 0.0008,
+    simplify_epsilon: float = SIMPLIFY,
     smooth_radius: float = 0.0,
     extraction_mode: Literal["auto", "binary", "dashed", "simple_bg", "complex"] = "auto",
     delta_e_threshold: float = 28.0,

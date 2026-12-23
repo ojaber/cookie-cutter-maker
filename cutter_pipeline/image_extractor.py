@@ -305,9 +305,7 @@ def extract_mask_complex(
             "rembg is disabled (REMBG_ENABLED=false) — skipping to graph-cut fallback."
         )
         warning = (
-            "rembg background removal is disabled. "
-            "Falling back to graph-cut segmentation which may be less accurate "
-            "for complex or photographic backgrounds."
+            "Busy background. Check the outline."
         )
     else:
         if _rembg_session is not None:
@@ -333,9 +331,7 @@ def extract_mask_complex(
             "Install rembg[cpu] for best results: pip install 'rembg[cpu]'"
         )
         warning = (
-            "Complex background detected. For best results install the 'rembg' "
-            "package (pip install rembg) — it runs locally with no API key. "
-            "Falling back to graph-cut segmentation which may be less accurate."
+            "Busy background. Check the outline."
         )
 
     segments = felzenszwalb(rgb, scale=scale, sigma=sigma, min_size=min_size)
@@ -402,9 +398,7 @@ def extract_foreground_mask(
         mask = extract_mask_dashed(gray, threshold=threshold)
         if not mask.any():
             raise ValueError(
-                "Dashed outline detected but the gaps between dashes are too "
-                "wide to bridge automatically. Try a higher-resolution scan, "
-                "or fill the dashes in with a solid line."
+                "This picture is in many separate pieces. Try one joined-up shape."
             )
         # Soften the pixel-scale jaggies left by binary erosion so the
         # downstream find_contours produces a smooth curve. The 0.5
@@ -417,9 +411,7 @@ def extract_foreground_mask(
     else:  # complex
         if not REMBG_ENABLED:
             raise ValueError(
-                "This image has a complex or photographic background that requires "
-                "Background Removal, which is currently disabled. "
-                "Try an image with a plain or uniform background instead."
+                "This background is too busy. Try a picture on a plain background."
             )
         logger.info("Running extraction: COMPLEX — attempting rembg, with graph-cut fallback.")
         mask, warning = extract_mask_complex(rgb)

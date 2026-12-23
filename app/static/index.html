@@ -192,6 +192,7 @@
       font-size: 11.5px; font-weight: 700; letter-spacing: .2px; padding: 4px 11px; border-radius: 999px;
       border: 1px solid var(--border); color: var(--text-3); background: var(--surface-2); white-space: nowrap;
     }
+    .pill:empty { display: none; }
     .pill.accent { color: var(--accent-ink); background: var(--accent-soft); border-color: var(--accent-soft-border); }
     .pill.ok { color: var(--ok-ink); background: var(--ok-soft); border-color: var(--ok-border); }
     .pill.busy { color: var(--info-ink); background: var(--info-soft); border-color: var(--info-border); }
@@ -251,10 +252,6 @@
     details.hint > summary::before { content: "▸"; transition: transform .15s ease; color: var(--text-3); }
     details.hint[open] > summary::before { transform: rotate(90deg); }
     details.hint .hint-body { padding: 2px 14px 12px; }
-    .type-list { margin: 0; display: grid; gap: 7px; }
-    .type-list > div { display: grid; grid-template-columns: 132px 1fr; gap: 10px; font-size: 12.5px; }
-    .type-list dt { font-weight: 700; color: var(--text); margin: 0; }
-    .type-list dd { margin: 0; color: var(--text-2); }
     .micro { font-size: 12.5px; color: var(--text-3); }
     .micro.center { text-align: center; }
 
@@ -308,7 +305,6 @@
     input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; }
     .check-row { display: flex; align-items: center; gap: 9px; margin-top: 14px; font-size: 13px; font-weight: 650; color: var(--text-2); }
     .check-row label { display: flex; align-items: center; gap: 9px; cursor: pointer; }
-    .is-disabled { opacity: .45; }
 
     /* ── Tooltips ──────────────────────────────────────────────────────── */
     .tip {
@@ -429,6 +425,8 @@
     /* The mesh on screen was built from the settings that were showing when it
        was generated. Once they drift it is a picture of a different cutter, so
        fade it and say so rather than letting it pass for the current one. */
+    /* Nothing to update until a setting changes. */
+    #btnTrace:not(.pending):not(.busy) { display: none; }
     .viewer-wrap.stale #stlCanvas { opacity: .35; }
     .viewer-stale {
       position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -457,7 +455,6 @@
     .result.stale h3 { color: var(--warn-ink); }
     .result.stale .dl-row { opacity: .45; }
     .result.stale .dl-row a { pointer-events: none; }
-    .stale-note { font-size: 12.5px; color: var(--warn-ink); margin-top: 6px; }
 
     /* ── Footer ────────────────────────────────────────────────────────── */
     .site-foot {
@@ -503,6 +500,7 @@
       input[type="range"] { height: 44px; }
 
       .tab { min-height: 44px; }
+      .mouse-only { display: none; }
       .btn { min-height: 48px; }
       summary, details.hint > summary { min-height: 44px; align-items: center; }
       .icon-btn { width: 44px; height: 44px; }
@@ -570,72 +568,56 @@
       <header class="step-head">
         <span class="step-num" aria-hidden="true">1</span>
         <h2>Choose your shape</h2>
-        <span class="pill accent" id="pill1">Start here</span>
+        <span class="pill" id="pill1"></span>
       </header>
       <div class="step-body">
         <div class="step-main">
           <div class="tabs" role="tablist" aria-label="Shape source">
             <button class="tab" id="tabPng" role="tab" aria-selected="true" type="button">Image</button>
             <button class="tab" id="tabStl" role="tab" aria-selected="false" type="button">3D model</button>
-            <button class="tab" id="tabGrid" role="tab" aria-selected="false" type="button">Grid builder</button>
-            <button class="tab" id="tabPrompt" role="tab" aria-selected="false" type="button">From text</button>
+            <button class="tab" id="tabGrid" role="tab" aria-selected="false" type="button">Grid</button>
+            <button class="tab" id="tabPrompt" role="tab" aria-selected="false" type="button" hidden>From text</button>
           </div>
 
           <section id="panePng" role="tabpanel" aria-label="Image upload">
-            <div class="dropzone" id="dropPng" tabindex="0" role="button" aria-label="Upload an image — PNG, JPG or WebP">
+            <div class="dropzone" id="dropPng" tabindex="0" role="button" aria-label="Choose an image">
               <div class="dz-icon" aria-hidden="true">
                 <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.5-3.5a2 2 0 0 0-2.8 0L6 20"/></svg>
               </div>
-              <div class="dz-title">Drop an image here, or <b>browse</b></div>
-              <div class="dz-sub" id="dzPngSub">PNG, JPG or WebP — outlines, logos and photos all work</div>
+              <div class="dz-title">Choose an image</div>
+              <div class="dz-sub mouse-only">or drop or paste one here</div>
               <div class="dz-file" id="dzPngFile"></div>
               <input class="visually-hidden" id="file" type="file" accept=".png,.jpg,.jpeg,.webp" aria-hidden="true" tabindex="-1" />
             </div>
             <div class="example-row">
-              <span>No image handy?</span>
-              <button class="chip" id="btnExample" type="button">Try the dino example 🦕</button>
-              <span class="micro">You can also paste an image from your clipboard.</span>
+              <button class="chip" id="btnExample" type="button">Try the dino 🦕</button>
+              <span>Simple shapes on a plain background work best.</span>
             </div>
-            <details class="hint">
-              <summary>Which images work best?</summary>
-              <div class="hint-body">
-                <dl class="type-list">
-                  <div><dt>Outlines &amp; clip-art</dt><dd>Best results — a black shape on a white background.</dd></div>
-                  <div><dt>Logos &amp; drawings</dt><dd>Work well on a plain, solid background.</dd></div>
-                  <div><dt>Photos</dt><dd id="photoHint">The background is removed automatically — no key or account needed.</dd></div>
-                  <div><dt>Grid line art</dt><dd>Connected grids (tic-tac-toe style) become divider walls — or skip the image and use the Grid builder tab.</dd></div>
-                </dl>
-                <p class="micro" style="margin-top:9px;">Simple, chunky shapes print best — very thin details can break.</p>
-              </div>
-            </details>
           </section>
 
           <section id="paneStl" role="tabpanel" aria-label="3D model upload" hidden>
-            <div class="dropzone" id="dropStl" tabindex="0" role="button" aria-label="Upload a 3D model — STL">
+            <div class="dropzone" id="dropStl" tabindex="0" role="button" aria-label="Choose a 3D model">
               <div class="dz-icon" aria-hidden="true">
                 <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
               </div>
-              <div class="dz-title">Drop a 3D model here, or <b>browse</b></div>
-              <div class="dz-sub">STL files — we look at the model from above and trace its outline</div>
+              <div class="dz-title">Choose a 3D model</div>
+              <div class="dz-sub">STL, seen from above</div>
               <div class="dz-file" id="dzStlFile"></div>
               <input class="visually-hidden" id="fileStl" type="file" accept=".stl" aria-hidden="true" tabindex="-1" />
             </div>
           </section>
 
           <section id="paneGrid" role="tabpanel" aria-label="Grid builder" hidden>
-            <p class="lede">No image needed — pick the cells and get a divider grid for brownies, fudge or dough strips. Sizes are exact millimetres.</p>
             <div class="field-row">
               <div class="field">
                 <div class="field-head">
                   <label for="gridCols">Columns</label>
-                  <span class="tip" tabindex="0" data-tip="Number of cells across (1–40).">?</span>
                 </div>
                 <input id="gridCols" type="number" inputmode="numeric" min="1" max="40" step="1" value="3" />
               </div>
               <div class="field">
                 <div class="field-head">
                   <label for="gridRows">Rows</label>
-                  <span class="tip" tabindex="0" data-tip="Number of cells down (1–40).">?</span>
                 </div>
                 <input id="gridRows" type="number" inputmode="numeric" min="1" max="40" step="1" value="4" />
               </div>
@@ -644,14 +626,13 @@
               <div class="field">
                 <div class="field-head">
                   <label for="gridCellW">Cell width (mm)</label>
-                  <span class="tip" tabindex="0" data-tip="Spacing between wall centerlines. Each opening is one wall thickness smaller.">?</span>
+                  <span class="tip" tabindex="0" data-tip="Measured between wall centres.">?</span>
                 </div>
                 <input id="gridCellW" type="number" inputmode="decimal" min="5" max="300" step="0.5" value="30" />
               </div>
               <div class="field">
                 <div class="field-head">
                   <label for="gridCellH">Cell height (mm)</label>
-                  <span class="tip" tabindex="0" data-tip="Vertical spacing between wall centerlines. Match the width for square cells.">?</span>
                 </div>
                 <input id="gridCellH" type="number" inputmode="decimal" min="5" max="300" step="0.5" value="30" />
               </div>
@@ -662,9 +643,8 @@
           <section id="panePrompt" role="tabpanel" aria-label="Describe your shape" hidden>
             <div class="field">
               <div class="field-head"><label for="prompt">Describe your shape</label></div>
-              <textarea id="prompt" rows="4" placeholder="e.g. a smiling ghost with stubby arms, simple outline"></textarea>
+              <textarea id="prompt" rows="4" placeholder="A smiling ghost with stubby arms"></textarea>
             </div>
-            <p class="micro" id="promptNote" style="margin-top:8px;">AI draws a simple outline from your words, then it’s traced like any other image.</p>
           </section>
 
           <button id="btnStep1" class="btn btn-primary" type="button" hidden>Build grid</button>
@@ -676,7 +656,6 @@
           <div class="preview-box" id="pngPreview">
             <div class="placeholder">
               <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5z"/></svg>
-              <span>Your image, model or grid shows up here</span>
             </div>
           </div>
         </aside>
@@ -688,21 +667,18 @@
       <header class="step-head">
         <span class="step-num" aria-hidden="true">2</span>
         <h2>Check the outline</h2>
-        <span class="pill" id="pill2">Waiting for a shape</span>
+        <span class="pill" id="pill2"></span>
       </header>
       <div class="step-body" inert>
         <div class="step-main">
-          <p class="lede">This line becomes the cutting edge. Looks right? Head straight to step 3 — otherwise tweak and update.</p>
-
           <div class="field">
             <div class="field-head">
               <label for="topology">Shape type</label>
-              <span class="tip" tabindex="0" data-tip="Auto detects whether your picture is one silhouette or a connected grid. Grids become divider walls with a grip rim.">?</span>
             </div>
             <select id="topology">
-              <option value="auto" selected>Auto-detect (recommended)</option>
-              <option value="single">Single shape — one cookie outline</option>
-              <option value="lattice">Grid — divider walls</option>
+              <option value="auto" selected>Auto</option>
+              <option value="single">One shape</option>
+              <option value="lattice">Grid</option>
             </select>
             <div id="topologyBadge"></div>
             <div id="gridHint" class="mini-warn"></div>
@@ -711,7 +687,7 @@
           <div class="field">
             <div class="field-head">
               <label for="thr">Darkness cutoff</label>
-              <span class="tip" tabindex="0" data-tip="Pixels darker than this count as part of your shape. Raise it if parts of the shape are missing; lower it if stray specks appear. Ignored for photos.">?</span>
+              <span class="tip" tabindex="0" data-tip="Raise it if parts are missing. Lower it if specks appear.">?</span>
               <span class="spacer"></span>
               <output class="val" id="thrVal" for="thr">200</output>
             </div>
@@ -719,17 +695,15 @@
           </div>
           <div class="field">
             <div class="field-head">
-              <label for="simp">Outline detail</label>
-              <span class="tip" tabindex="0" data-tip="How closely the outline follows your shape. Lower keeps curves smooth and rounded; higher strips detail away and leaves flatter, more angular edges.">?</span>
+              <label for="simp">Simplify</label>
               <span class="spacer"></span>
-              <output class="val" id="simpVal" for="simp">0.0008</output>
+              <output class="val" id="simpVal" for="simp">2</output>
             </div>
-            <input id="simp" type="range" min="0.0002" max="0.005" value="0.0008" step="0.0001"/>
+            <input id="simp" type="range" min="1" max="50" value="2" step="1"/>
           </div>
           <div class="field">
             <div class="field-head">
-              <label for="smooth">Speckle cleanup</label>
-              <span class="tip" tabindex="0" data-tip="Blurs away dust and speckles before tracing.">?</span>
+              <label for="smooth">Remove specks</label>
               <span class="spacer"></span>
               <output class="val" id="smoothVal" for="smooth">1.0</output>
               <span class="unit">px</span>
@@ -738,23 +712,21 @@
           </div>
 
           <button id="btnTrace" class="btn btn-secondary" type="button">Update outline</button>
-          <p class="micro" id="step2Note" hidden style="margin-top:10px;">Grid outlines are exact geometry — change the columns or cell size in step 1 instead.</p>
+          <p class="micro" id="step2Note" hidden style="margin-top:10px;">Change the grid in step 1.</p>
           <div class="alert-region" id="alert2" aria-live="polite"></div>
         </div>
 
         <aside class="preview-card">
-          <h3 id="outlineTitle">How your cookie will look</h3>
+          <h3 id="outlineTitle">Your cookie</h3>
           <div class="preview-box" id="svgPreview">
             <div class="placeholder">
               <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17c3-8 7-11 9-11s2 3 0 6 -2 6 0 6 6-3 9-11"/></svg>
-              <span>The traced outline shows up here</span>
             </div>
           </div>
           <div class="alert-region" id="outlineAlert" aria-live="polite"></div>
           <div class="check-row" id="mirrorGroup" style="margin-top:0;">
             <label><input id="mirror" type="checkbox" />
-              Mirror left to right
-              <span class="tip" tabindex="0" data-tip="Leave this off and the cookie matches your picture. Turn it on to flip the cookie.">?</span>
+              Mirror
             </label>
           </div>
         </aside>
@@ -766,14 +738,13 @@
       <header class="step-head">
         <span class="step-num" aria-hidden="true">3</span>
         <h2>Make it 3D</h2>
-        <span class="pill" id="pill3">Waiting for a shape</span>
+        <span class="pill" id="pill3"></span>
       </header>
       <div class="step-body step3-body" inert>
         <div class="step-main">
           <div class="field">
             <div class="field-head">
-              <label for="width"><span id="widthLabel">Width</span></label>
-              <span id="widthTip" class="tip" tabindex="0" data-tip="Overall cutter width across its widest point.">?</span>
+              <label for="width"><span id="widthLabel">Cookie width</span></label>
               <span class="spacer"></span>
               <output class="val" id="widthVal" for="width">95</output>
               <span class="unit">mm</span>
@@ -784,7 +755,6 @@
           <div class="field">
             <div class="field-head">
               <label for="height">Height</label>
-              <span class="tip" tabindex="0" data-tip="From the cutting edge to the top of the grip rim.">?</span>
               <span class="spacer"></span>
               <output class="val" id="heightVal" for="height">15</output>
               <span class="unit">mm</span>
@@ -794,7 +764,7 @@
           <div class="field">
             <div class="field-head">
               <label for="wall">Wall thickness</label>
-              <span class="tip" tabindex="0" data-tip="1.4 mm suits most 3D printers. Go thicker to strengthen delicate shapes.">?</span>
+              <span class="tip" tabindex="0" data-tip="1.4 mm suits most printers.">?</span>
               <span class="spacer"></span>
               <output class="val" id="wallVal" for="wall">1.4</output>
               <span class="unit">mm</span>
@@ -803,14 +773,14 @@
           </div>
 
           <details class="hint" id="advancedDetails" style="margin-top:18px;">
-            <summary>Advanced settings</summary>
+            <summary>More settings</summary>
             <div class="hint-body">
               <h4 class="micro" style="text-transform:uppercase;letter-spacing:.7px;font-weight:700;margin-top:6px;">Cutting edge</h4>
               <div class="field-row">
                 <div class="field">
                   <div class="field-head">
                     <label for="bottomWall">Edge thickness</label>
-                    <span class="tip" tabindex="0" data-tip="Thickness at the very tip of the cutting edge. Thinner cuts cleaner but is more fragile. 0.45 mm is about the thinnest line a home printer can lay down.">?</span>
+                    <span class="tip" tabindex="0" data-tip="Thinner cuts cleaner but breaks more easily.">?</span>
                     <span class="spacer"></span>
                     <output class="val" id="bottomWallVal" for="bottomWall">0.45</output>
                     <span class="unit">mm</span>
@@ -820,7 +790,6 @@
                 <div class="field">
                   <div class="field-head">
                     <label for="cuttingWallH">Edge height</label>
-                    <span class="tip" tabindex="0" data-tip="Height of the thin cutting section before the wall thickens to full width.">?</span>
                     <span class="spacer"></span>
                     <output class="val" id="cuttingWallHVal" for="cuttingWallH">2</output>
                     <span class="unit">mm</span>
@@ -829,12 +798,11 @@
                 </div>
               </div>
 
-              <h4 class="micro" style="text-transform:uppercase;letter-spacing:.7px;font-weight:700;margin-top:14px;">Grip rim (flange)</h4>
+              <h4 class="micro" style="text-transform:uppercase;letter-spacing:.7px;font-weight:700;margin-top:14px;">Rim</h4>
               <div class="field-row">
                 <div class="field">
                   <div class="field-head">
                     <label for="flangeH">Rim height</label>
-                    <span class="tip" tabindex="0" data-tip="How tall the grip rim rises above the wall — it’s what you press on.">?</span>
                     <span class="spacer"></span>
                     <output class="val" id="flangeHVal" for="flangeH">3.5</output>
                     <span class="unit">mm</span>
@@ -843,8 +811,7 @@
                 </div>
                 <div class="field">
                   <div class="field-head">
-                    <label for="flangeOut">Rim overhang</label>
-                    <span class="tip" tabindex="0" data-tip="How far the rim sticks out sideways from the wall.">?</span>
+                    <label for="flangeOut">Rim width</label>
                     <span class="spacer"></span>
                     <output class="val" id="flangeOutVal" for="flangeOut">2.5</output>
                     <span class="unit">mm</span>
@@ -856,7 +823,7 @@
                 <div class="field">
                   <div class="field-head">
                     <label for="flangeChamfer">Chamfer</label>
-                    <span class="tip" tabindex="0" data-tip="Angled support between rim and wall for strength. 0 = hard 90° step.">?</span>
+                    <span class="tip" tabindex="0" data-tip="A slope that strengthens the rim.">?</span>
                     <span class="spacer"></span>
                     <output class="val" id="flangeChamferVal" for="flangeChamfer">0.50</output>
                     <span class="unit">mm</span>
@@ -866,7 +833,6 @@
                 <div class="field">
                   <div class="field-head">
                     <label for="flangeCornerRadius">Corner radius</label>
-                    <span class="tip" tabindex="0" data-tip="Rounds the rim’s outer corners. 0 = sharp corners.">?</span>
                     <span class="spacer"></span>
                     <output class="val" id="flangeCornerRadiusVal" for="flangeCornerRadius">1.5</output>
                     <span class="unit">mm</span>
@@ -874,50 +840,26 @@
                   <input id="flangeCornerRadius" type="range" min="0" max="10" value="1.5" step="0.5"/>
                 </div>
               </div>
-              <div class="check-row" id="flangeAllLinesGroup">
+              <div class="check-row" id="flangeAllLinesGroup" hidden>
                 <label><input id="flangeAllLines" type="checkbox" />
                   Rim on every grid line
-                  <span class="tip" tabindex="0" data-tip="Grids only: build the rim along every internal wall too, not just the outer border.">?</span>
                 </label>
               </div>
 
-              <h4 class="micro" style="text-transform:uppercase;letter-spacing:.7px;font-weight:700;margin-top:14px;">Outline cleanup</h4>
-              <div class="field-row">
-                <div class="field" id="cleanupGroup">
-                  <div class="field-head">
-                    <label for="cleanup">De-speckle</label>
-                    <span class="tip" tabindex="0" data-tip="Smooths away tiny zig-zags and noise before the walls are built.">?</span>
-                    <span class="spacer"></span>
-                    <output class="val" id="cleanupVal" for="cleanup">0.5</output>
-                    <span class="unit">mm</span>
-                  </div>
-                  <input id="cleanup" type="range" min="0" max="2" value="0.5" step="0.1"/>
-                </div>
-                <div class="field" id="tipSmoothGroup">
-                  <div class="field-head">
-                    <label for="tipSmooth">Corner smoothing</label>
-                    <span class="tip" tabindex="0" data-tip="Rounds sharp corners so the walls don’t pinch down to paper-thin points.">?</span>
-                    <span class="spacer"></span>
-                    <output class="val" id="tipSmoothVal" for="tipSmooth">0.6</output>
-                    <span class="unit">mm</span>
-                  </div>
-                  <input id="tipSmooth" type="range" min="0" max="2" value="0.6" step="0.05"/>
-                </div>
-              </div>
-              <div class="field" id="areaGroup">
+              <h4 class="micro" style="text-transform:uppercase;letter-spacing:.7px;font-weight:700;margin-top:14px;" id="shapeHead">Shape</h4>
+              <div class="field" id="tipSmoothGroup">
                 <div class="field-head">
-                  <label for="area">Ignore small islands</label>
-                  <span class="tip" tabindex="0" data-tip="Disconnected specks smaller than this area are dropped so you don’t print fragile crumbs.">?</span>
+                  <label for="tipSmooth">Smooth corners</label>
                   <span class="spacer"></span>
-                  <output class="val" id="areaVal" for="area">25</output>
-                  <span class="unit">mm²</span>
+                  <output class="val" id="tipSmoothVal" for="tipSmooth">0.6</output>
+                  <span class="unit">mm</span>
                 </div>
-                <input id="area" type="range" min="1" max="200" value="25" step="1"/>
+                <input id="tipSmooth" type="range" min="0" max="2" value="0.6" step="0.1"/>
               </div>
               <div class="check-row" id="keepHolesGroup">
                 <label><input id="keepHoles" type="checkbox" />
                   Keep holes
-                  <span class="tip" tabindex="0" data-tip="Cuts the holes in your shape out of the cookie too, like the middle of a ring. Flat bars across the grip side hold their walls in place.">?</span>
+                  <span class="tip" tabindex="0" data-tip="Cuts them out of the cookie. Bars across the rim hold the middle in place.">?</span>
                 </label>
               </div>
             </div>
@@ -926,19 +868,17 @@
           <div class="field" style="margin-top:16px;">
             <div class="field-head">
               <label for="name">File name</label>
-              <span class="tip" tabindex="0" data-tip="Used for the downloaded files (letters, digits, dots, dashes and underscores).">?</span>
             </div>
             <input id="name" type="text" value="cookie_cutter" autocomplete="off" spellcheck="false" />
           </div>
 
-          <button id="btnRun" class="btn btn-primary btn-lg" type="button">Generate my cutter</button>
+          <button id="btnRun" class="btn btn-primary btn-lg" type="button">Make my cutter</button>
           <div class="alert-region" id="alert3" aria-live="polite"></div>
 
           <div class="result" id="resultPanel" hidden>
             <h3 id="resultTitle">Ready to print 🎉</h3>
             <p class="micro" id="sizeSummary"></p>
             <p class="micro" id="holeNote" hidden></p>
-            <p class="stale-note" id="staleNote" hidden></p>
             <div class="dl-row" id="links"></div>
           </div>
         </div>
@@ -949,15 +889,13 @@
             <canvas id="stlCanvas"></canvas>
             <div class="viewer-placeholder" id="viewerPlaceholder">
               <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
-              <span>Generate your cutter to preview it here in 3D</span>
             </div>
             <div class="viewer-stale" id="viewerStale" hidden>
-              <span>Settings changed — regenerate to update this preview</span>
+              <span>Settings changed</span>
             </div>
             <button type="button" class="viewer-turn" id="viewerTurn" hidden>Tap to rotate</button>
           </div>
           <p class="micro center" id="stlStatus"></p>
-          <p class="micro center" id="flipNote" hidden>Shown rim down, the way it prints, so it looks reversed. Turn it over to cut, and the cookie matches the outline in step 2.</p>
         </aside>
       </div>
     </li>
@@ -965,9 +903,9 @@
 </main>
 
 <footer class="site-foot">
-  <span>Everything runs on this server — uploads are deleted automatically after about a day.</span>
+  <span>Your files are never stored.</span>
   <span aria-hidden="true">·</span>
-  <a href="/docs" target="_blank" rel="noopener">API docs</a>
+  <a href="/docs" target="_blank" rel="noopener">API</a>
 </footer>
 
 <script>
@@ -1040,33 +978,9 @@ function unlockSteps() {
 }
 
 /* ── Server features ──────────────────────────────────────────────────── */
-let FEATURES = { background_removal: true, image_generation: true };
 fetch('/features').then((r) => r.json()).then((f) => {
-  FEATURES = f;
-  if (!f.image_generation) {
-    $('tabPrompt').innerHTML = 'From text <span class="lock" aria-hidden="true">🔒</span>';
-    $('promptNote').textContent = '';
-  }
-  if (!f.background_removal) {
-    $('dzPngSub').textContent = 'PNG, JPG or WebP — simple outlines and logos work best on this server';
-    $('photoHint').textContent = 'Photo background removal is switched off on this server — plain backgrounds still work.';
-  }
+  $('tabPrompt').hidden = !f.image_generation;
 }).catch(() => {});
-
-/* ── Extraction-mode labels ───────────────────────────────────────────── */
-const MODE_LABELS = {
-  binary:    { label: 'Clean outline',        title: 'Pre-drawn outline — traced directly' },
-  dashed:    { label: 'Dashed outline',       title: 'Dashed or dotted outline — the gaps were bridged automatically' },
-  simple_bg: { label: 'Plain background',     title: 'Uniform background detected — subject lifted by colour distance' },
-  complex:   { label: 'Photo — AI cutout',    title: 'Complex background removed with the on-server AI model' },
-  stl:       { label: '3D model outline',     title: 'Model viewed from above and traced' },
-  grid:      { label: 'Exact grid',           title: 'Built from your grid settings — exact millimetres, no image' },
-};
-function modeChip(mode) {
-  const m = MODE_LABELS[mode];
-  if (!m) return '';
-  return ` <span class="mode-chip" title="${esc(m.title)}">${esc(m.label)}</span>`;
-}
 
 /* ── Range bindings ───────────────────────────────────────────────────── */
 function bindRange(id, outId, fmt = (v) => v) {
@@ -1094,18 +1008,16 @@ $('wall').addEventListener('input', limitEdgeToWall);
 limitEdgeToWall();
 bindRange('cuttingWallH', 'cuttingWallHVal');
 bindRange('thr', 'thrVal');
-bindRange('simp', 'simpVal', (v) => Number(v).toFixed(4));
+bindRange('simp', 'simpVal');
 bindRange('smooth', 'smoothVal', (v) => Number(v).toFixed(1));
-bindRange('cleanup', 'cleanupVal', (v) => Number(v).toFixed(1));
-bindRange('tipSmooth', 'tipSmoothVal', (v) => Number(v).toFixed(2));
-bindRange('area', 'areaVal');
+bindRange('tipSmooth', 'tipSmoothVal', (v) => Number(v).toFixed(1));
 
 /* ── Tabs ─────────────────────────────────────────────────────────────── */
 const TABS = {
   png:    { tab: $('tabPng'),    pane: $('panePng'),    cta: null },
   stl:    { tab: $('tabStl'),    pane: $('paneStl'),    cta: null },
-  grid:   { tab: $('tabGrid'),   pane: $('paneGrid'),   cta: 'Build my grid' },
-  prompt: { tab: $('tabPrompt'), pane: $('panePrompt'), cta: 'Draw & trace it' },
+  grid:   { tab: $('tabGrid'),   pane: $('paneGrid'),   cta: 'Build grid' },
+  prompt: { tab: $('tabPrompt'), pane: $('panePrompt'), cta: 'Draw it' },
 };
 let mode = 'png';
 let step1Busy = false;
@@ -1122,14 +1034,9 @@ function setMode(m) {
   }
   const btn = $('btnStep1');
   const cta = TABS[m].cta;
-  const promptLocked = m === 'prompt' && !FEATURES.image_generation;
-  btn.hidden = !cta || promptLocked;
+  btn.hidden = !cta;
   if (cta) btn.textContent = cta;
   clearAlert('alert1');
-  if (promptLocked) {
-    showAlert('alert1', 'info',
-      'Text-to-shape is switched off on this server — it needs an OpenAI API key. Upload an image or use the Grid builder instead.');
-  }
   if (m === 'stl') stlWidthAutoLocked = false;
   if (m === 'grid') renderGridPreview();
   else showSourcePreview();   // the grid preview may have replaced it
@@ -1169,16 +1076,14 @@ function renderGridPreview() {
   const spec = gridSpecFromInputs();
   const summary = $('gridSummary');
   if (!spec) {
-    summary.textContent = 'Enter columns, rows and cell sizes (5–300 mm, up to 40×40 cells).';
-    if (mode === 'grid') setPreviewPlaceholder('pngPreview', 'Enter valid grid dimensions to preview.');
+    summary.textContent = 'Up to 40×40 cells, each 5–300 mm.';
+    if (mode === 'grid') setPreviewPlaceholder('pngPreview', '');
     return;
   }
   const W = spec.cols * spec.cw, H = spec.rows * spec.ch;
   // W×H spans the wall centrelines. The grip rim sticks out past that, so the
   // printed part is a few mm larger — step 3 reports the measured size.
-  summary.textContent =
-    `${spec.cols}×${spec.rows} cells of ${fmtMm(spec.cw)} × ${fmtMm(spec.ch)} mm — ` +
-    `${fmtMm(W)} × ${fmtMm(H)} mm across the cells, plus the grip rim around the outside`;
+  summary.textContent = `${fmtMm(W)} × ${fmtMm(H)} mm, plus the rim`;
   if (mode !== 'grid') return;
   $('pngPreview').innerHTML = gridSvgMarkup(spec.cols, spec.rows, spec.cw, spec.ch);
 }
@@ -1197,44 +1102,19 @@ function setPreviewPlaceholder(paneId, text) {
 
 /* ── Topology / lattice UI state ──────────────────────────────────────── */
 function setLatticeUi(isLattice, cols, rows, heightMm) {
-  const singleOnly = ['cleanupGroup', 'tipSmoothGroup', 'keepHolesGroup', 'areaGroup'];
-  singleOnly.forEach((id) => {
-    const el = $(id);
-    if (!el) return;
-    el.classList.toggle('is-disabled', isLattice);
-    el.querySelectorAll('input').forEach((inp) => { inp.disabled = isLattice; });
-  });
-  const latticeOnly = ['flangeAllLinesGroup'];
-  latticeOnly.forEach((id) => {
-    const el = $(id);
-    if (!el) return;
-    el.classList.toggle('is-disabled', !isLattice);
-    el.querySelectorAll('input').forEach((inp) => { inp.disabled = !isLattice; });
-  });
-  $('widthLabel').textContent = isLattice ? 'Grid width' : 'Width';
-  $('widthTip').setAttribute('data-tip', isLattice
-    ? 'Width of the full grid; the height scales automatically to keep the cell proportions.'
-    : 'Overall cutter width across its widest point.');
+  for (const id of ['shapeHead', 'tipSmoothGroup', 'keepHolesGroup']) $(id).hidden = isLattice;
+  $('flangeAllLinesGroup').hidden = !isLattice;
+  $('widthLabel').textContent = isLattice ? 'Grid width' : 'Cookie width';
   const note = $('gridHeightNote');
-  if (isLattice && heightMm) {
-    note.hidden = false;
-    note.textContent = `Height: ${heightMm.toFixed(1)} mm (scales automatically)`;
-  } else if (isLattice && cols && rows) {
-    note.hidden = false;
-    note.textContent = `${cols}×${rows} grid — the height scales with the width.`;
-  } else {
-    note.hidden = true;
-    note.textContent = '';
-  }
+  note.hidden = !(isLattice && heightMm);
+  note.textContent = note.hidden ? '' : `${heightMm.toFixed(1)} mm long`;
 }
 
 function setTopologyBadge(data) {
   const badge = $('topologyBadge');
-  if (!data || !data.topology) { badge.innerHTML = ''; return; }
-  const label = data.topology === 'lattice' && data.cols && data.rows
-    ? `Detected: ${data.cols}×${data.rows} grid`
-    : 'Detected: single shape';
-  badge.innerHTML = `<span class="mode-chip" style="margin-left:0;">${esc(label)}</span>`;
+  const isGrid = data && data.topology === 'lattice' && data.cols && data.rows;
+  badge.innerHTML = isGrid
+    ? `<span class="mode-chip" style="margin-left:0;">${esc(`${data.cols}×${data.rows} grid`)}</span>` : '';
 }
 
 function setGridHint(msg) {
@@ -1265,12 +1145,9 @@ function markTraceDirty() {
   const btn = $('btnTrace');
   if (btn.disabled) return;                 // grid jobs: exact geometry, nothing to re-trace
   btn.classList.add('pending');
-  btn.textContent = 'Update outline to apply';
 }
 function clearTraceDirty() {
-  const btn = $('btnTrace');
-  btn.classList.remove('pending');
-  btn.textContent = 'Update outline';
+  $('btnTrace').classList.remove('pending');
 }
 ['thr', 'simp', 'smooth', 'topology'].forEach((id) => {
   $(id).addEventListener('input', markTraceDirty);
@@ -1286,7 +1163,7 @@ const STL_SETTING_IDS = [
   'width', 'height', 'wall', 'name',
   'bottomWall', 'cuttingWallH',
   'flangeH', 'flangeOut', 'flangeChamfer', 'flangeCornerRadius', 'flangeAllLines',
-  'cleanup', 'tipSmooth', 'area', 'keepHoles', 'mirror',
+  'tipSmooth', 'keepHoles', 'mirror',
 ];
 let stlStale = false;
 
@@ -1302,13 +1179,9 @@ function setPanelStale(stale) {
   stlStale = stale;
   const btn = $('btnRun');
   btn.classList.toggle('pending', stale);
-  btn.textContent = stale ? 'Regenerate to apply' : 'Generate my cutter';
+  btn.textContent = stale ? 'Update my cutter' : 'Make my cutter';
   $('resultPanel').classList.toggle('stale', stale);
   $('resultTitle').textContent = stale ? 'Settings changed' : 'Ready to print 🎉';
-  $('staleNote').textContent = stale
-    ? 'The download below is still the cutter you generated before — regenerate to rebuild it with the settings above.'
-    : '';
-  $('staleNote').hidden = !stale;
   // The CSS keeps clicks off these; drop them out of the tab order too so a
   // keyboard cannot reach a download that no longer matches the settings.
   $('links').querySelectorAll('a').forEach((a) => {
@@ -1323,36 +1196,34 @@ function setPanelStale(stale) {
 }
 
 function markStlDirty() {
-  // Nothing generated yet — "Generate my cutter" already says what it will do.
+  // Nothing made yet, so there is nothing to update.
   if (stlStale || $('resultPanel').hidden) return;
   setPanelStale(true);
   setViewerStale(true);
-  setPill(3, 'Needs regenerating', 'accent');
+  setPill(3, 'Settings changed', 'accent');
 }
 STL_SETTING_IDS.forEach((id) => {
   const el = $(id);
   el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', markStlDirty);
 });
 
-function setStep2Enabled(enabled) {
+function setStep2Enabled(enabled, sourceKind) {
   ['thr', 'simp', 'smooth', 'topology'].forEach((id) => { $(id).disabled = !enabled; });
   $('btnTrace').disabled = !enabled;
+  // Only show what changes this kind of shape.
+  for (const id of ['thr', 'simp', 'smooth', 'topology']) {
+    const used = enabled && (sourceKind !== 'stl' || id === 'simp' || id === 'topology');
+    $(id).closest('.field').hidden = !used;
+  }
   $('step2Note').hidden = enabled;
 }
 
 function applyGridSpecUi() {
-  const widthEl = $('width');
-  if (gridSpecSize) {
-    widthEl.disabled = true;
-    const note = $('gridHeightNote');
-    note.hidden = false;
-    note.textContent = `Size fixed by your cell settings: ${fmtMm(gridSpecSize.w)} × ${fmtMm(gridSpecSize.h)} mm`;
-  } else {
-    widthEl.disabled = false;
-  }
+  $('width').disabled = !!gridSpecSize;
+  $('width').closest('.field').hidden = !!gridSpecSize;   // step 1 sets it
 }
 
-function applyTopologyResponse(data) {
+function applyTopologyResponse(data, sourceKind) {
   const isLattice = data && data.topology === 'lattice';
   const gw = Number(data && data.grid_width_mm);
   const gh = Number(data && data.grid_height_mm);
@@ -1361,15 +1232,15 @@ function applyTopologyResponse(data) {
   applyDetectedStlWidth(data);
   setTopologyBadge(data);
   setGridHint((data && data.grid_hint) || '');
-  $('outlineTitle').textContent = isLattice ? 'Your grid' : 'How your cookie will look';
+  $('outlineTitle').textContent = isLattice ? 'Your grid' : 'Your cookie';
   $('mirrorGroup').hidden = !!gridSpecSize;   // the same either way round
   if (data && data.warning) showAlert('outlineAlert', 'warn', esc(data.warning));
   else clearAlert('outlineAlert');
   applyGridSpecUi();
-  setStep2Enabled(!gridSpecSize);
+  setStep2Enabled(!gridSpecSize, sourceKind);
   unlockSteps();
-  setPill(2, 'Ready', 'accent');
-  setPill(3, 'Ready', 'accent');   // a new outline means no cutter is built from it yet
+  setPill(2, '');
+  setPill(3, '');   // a new outline means no cutter is built from it yet
 }
 
 /* ── Session state ────────────────────────────────────────────────────── */
@@ -1420,7 +1291,7 @@ function showSourcePreview() {
   const src = current.source;
   if (src.kind === 'png') showLocalImagePreview(src.file);
   else if (src.kind === 'grid') $('pngPreview').innerHTML = gridSvgMarkup(src.spec.cols, src.spec.rows, src.spec.cw, src.spec.ch);
-  else setPreviewPlaceholder('pngPreview', `${src.file.name} — shown in the 3D preview in step 3.`);
+  else setPreviewPlaceholder('pngPreview', src.file.name);
 }
 
 // The outline as the cookie will come out with the current settings. The server
@@ -1449,7 +1320,7 @@ function showOutlinePreview() {
   if (current && current.svg) {
     setPreviewImage('svgPreview', new Blob([outlineSvg(current)], { type: 'image/svg+xml' }), 'Traced outline preview');
   } else {
-    setPreviewPlaceholder('svgPreview', 'The traced outline shows up here');
+    setPreviewPlaceholder('svgPreview', '');
   }
 }
 
@@ -1475,7 +1346,6 @@ function clearViewer() {
   }
   $('viewerPlaceholder').style.display = '';
   $('stlStatus').textContent = '';
-  $('flipNote').hidden = true;
   setTurning(false);
   setViewerStale(false);
 }
@@ -1628,7 +1498,7 @@ function setSizeSummary(data) {
   const fw = Number(data && data.footprint_w_mm);
   const fh = Number(data && data.footprint_h_mm);
   if (Number.isFinite(fw) && Number.isFinite(fh) && fw > 0) {
-    parts.push(`${fmtMm(fw)} × ${fmtMm(fh)} mm on the print bed`);
+    parts.push(`${fmtMm(fw)} × ${fmtMm(fh)} mm`);
   } else {
     const w = gridSpecSize ? gridSpecSize.w : Number($('width').value);
     const footH = Number(data && data.height_mm);
@@ -1637,7 +1507,6 @@ function setSizeSummary(data) {
       : `${fmtMm(w)} mm wide`);
   }
   parts.push(`${$('height').value} mm tall`);
-  parts.push(`${Number($('wall').value).toFixed(1)} mm walls`);
   $('sizeSummary').textContent = parts.join(' · ');
 }
 
@@ -1645,8 +1514,8 @@ function setSizeSummary(data) {
 function setHoleNote(info) {
   const kept = info.holes_kept, leftOut = info.holes_left_out;
   let text = '';
-  if (kept === 0 && leftOut === 0) text = 'There are no holes in this shape to cut out.';
-  else if (leftOut) text = `${leftOut} of ${kept + leftOut} holes left out: too small, or too close to an edge, at this size.`;
+  if (kept === 0 && leftOut === 0) text = 'This shape has no holes.';
+  else if (leftOut) text = `${leftOut} of ${kept + leftOut} holes left out. They are too small or too close to the edge.`;
   $('holeNote').textContent = text;
   $('holeNote').hidden = !text;
 }
@@ -1684,9 +1553,9 @@ async function postFormOnce(url, formData, timeoutMs, as) {
       || (res.status === 404 && lower.trim() === 'not found');
     throw err;
   } catch (e) {
-    if (e.name === 'AbortError') throw new Error(`This is taking too long (over ${Math.round(timeoutMs / 1000)} s) — the server may be busy. Please try again.`);
+    if (e.name === 'AbortError') throw new Error('This took too long. Please try again.');
     if (e instanceof TypeError) {
-      const err = new Error('Could not reach the server. Check your connection and try again.');
+      const err = new Error('Could not reach the server. Check your connection.');
       err.transient = true;
       throw err;
     }
@@ -1723,7 +1592,7 @@ async function postForm(url, formData, { timeoutMs = 180000, onWaking, as = 'jso
   let busy = 0, resends = 0;
   // What a restarting host answers with ("Bad Gateway") is no use to anyone.
   const gaveUp = (e) => (e.busy ? e
-    : new Error('The server stopped answering while working on this. Wait a minute and try again. If it keeps happening, try a simpler or smaller file.'));
+    : new Error('The server stopped answering. Try again in a minute, or use a smaller file.'));
   for (;;) {
     try {
       return await postFormOnce(url, formData, timeoutMs, as);
@@ -1744,8 +1613,8 @@ async function postForm(url, formData, { timeoutMs = 180000, onWaking, as = 'jso
 
 function wakingAlert(region) {
   return (e) => showAlert(region, 'info', e && e.busy
-    ? 'The server is busy with other cutters — trying again in a moment…'
-    : 'Waking the server up — this can take up to a minute on the free plan…');
+    ? 'The server is busy. Trying again…'
+    : 'Waking the server. This can take a minute…');
 }
 
 function safeName() {
@@ -1768,10 +1637,9 @@ function stlParams(fd) {
   fd.append('flange_all_lines', $('flangeAllLines').checked);
   fd.append('bottom_wall_mm', $('bottomWall').value);
   fd.append('cutting_wall_h_mm', $('cuttingWallH').value);
-  fd.append('cleanup_mm', $('cleanup').value);
+  fd.append('cleanup_mm', 0);   // does the same as the next one
   fd.append('tip_smooth_mm', $('tipSmooth').value);
   fd.append('keep_holes', $('keepHoles').checked);
-  fd.append('min_component_area_mm2', $('area').value);
   fd.append('mirror', $('mirror').checked);
 }
 
@@ -1835,7 +1703,7 @@ async function prepareImage(file) {
     return new File([blob], base + (photo ? '.jpg' : '.png'), { type });
   } catch (e) {
     if (accepted) return file;   // the server may still manage it
-    throw new Error('That file could not be opened as a picture. Try a PNG or JPG, or take a screenshot of it.');
+    throw new Error('Could not open that picture. Try a PNG or JPG.');
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -1848,37 +1716,33 @@ async function traceSource(source, alertRegion) {
   const opts = { onWaking: wakingAlert(alertRegion) };
   const fd = new FormData();
   fd.append('name', safeName());
-  let data, message;
+  let data;
   if (source.kind === 'png') {
     fd.append('file', source.file);
     fd.append('threshold', $('thr').value);
-    fd.append('simplify', $('simp').value);
+    fd.append('simplify', $('simp').value / 10000);
     fd.append('smooth_radius', $('smooth').value);
     fd.append('topology', $('topology').value || 'auto');
     data = await postForm('/trace/from-png', fd, opts);
-    message = `Shape traced.${modeChip(data.extraction_mode)}`;
   } else if (source.kind === 'stl') {
     fd.append('file', source.file);
-    fd.append('simplify', $('simp').value);
+    fd.append('simplify', $('simp').value / 10000);
     fd.append('topology', $('topology').value || 'auto');
     data = await postForm('/trace/from-stl', fd, opts);
-    message = `Outline extracted from your model.${modeChip(data.extraction_mode)}`;
   } else if (source.kind === 'grid') {
     fd.append('cols', source.spec.cols);
     fd.append('rows', source.spec.rows);
     fd.append('cell_w_mm', source.spec.cw);
     fd.append('cell_h_mm', source.spec.ch);
     data = await postForm('/trace/from-grid', fd, opts);
-    message = `Grid built — ${data.cols}×${data.rows} cells, ${fmtMm(data.grid_width_mm)} × ${fmtMm(data.grid_height_mm)} mm.${modeChip(data.extraction_mode)}`;
   } else {
     fd.append('prompt', source.prompt);
     data = await postForm('/outline/from-prompt', fd, opts);
     // From here on the drawing is just an image the browser holds, so it
     // re-traces and downloads exactly like an upload.
     source = { kind: 'png', file: base64ToFile(data.png_base64, `${safeName()}.png`, 'image/png') };
-    message = `Outline drawn and traced.${modeChip(data.extraction_mode)}`;
   }
-  return { source, data, trace: data.trace, svg: data.svg || '', traceKey, message };
+  return { source, data, trace: data.trace, svg: data.svg || '', traceKey };
 }
 
 // Make a fresh trace the shape everything else works from. Any cutter built
@@ -1887,7 +1751,7 @@ function setCurrent(entry) {
   current = entry;
   cutter = null;
   buildDownloads(null);
-  applyTopologyResponse(entry.data);
+  applyTopologyResponse(entry.data, entry.source.kind);
   showSourcePreview();
   showOutlinePreview();
   if (entry.source.kind === 'stl') showInViewer(entry.source.file, true);
@@ -1901,14 +1765,14 @@ function clearCurrent() {
   cutter = null;
   buildDownloads(null);
   clearViewer();
-  setPreviewPlaceholder('svgPreview', 'The traced outline shows up here');
+  setPreviewPlaceholder('svgPreview', '');
   setTopologyBadge(null);
   setGridHint('');
   clearAlert('outlineAlert');
   clearTraceDirty();
   lockSteps();
-  setPill(2, 'Waiting for a shape', '');
-  setPill(3, 'Waiting for a shape', '');
+  setPill(2, '');
+  setPill(3, '');
 }
 
 /* ── Step 1: choose a shape ───────────────────────────────────────────── */
@@ -1922,7 +1786,7 @@ function setDzFile(id, nameText) {
 function sourceFromTab() {
   if (mode === 'grid') {
     const spec = gridSpecFromInputs();
-    if (!spec) throw new Error('Enter valid grid dimensions first (5–300 mm cells, up to 40×40).');
+    if (!spec) throw new Error('Up to 40×40 cells, each 5–300 mm.');
     return { kind: 'grid', spec };
   }
   const prompt = $('prompt').value.trim();
@@ -1945,7 +1809,7 @@ async function runStep1(source = null) {
   setPill(1, 'Working…', 'busy');
   clearAlert('alert1');
   const slowTimer = setTimeout(() => {
-    if (step1Busy) showAlert('alert1', 'info', 'Still working — photos and big models can take a minute or two.');
+    if (step1Busy) showAlert('alert1', 'info', 'Still working…');
   }, 12000);
   try {
     if (source.kind === 'png') showLocalImagePreview(source.file);
@@ -1954,7 +1818,6 @@ async function runStep1(source = null) {
     const entry = await traceSource(source, 'alert1');
     $('mirror').checked = false;   // chosen for the last shape, not this one
     setCurrent(entry);
-    showAlert('alert1', 'ok', entry.message);
     clearTraceDirty();   // step 1 traced with the current settings already
     setPill(1, 'Done ✓', 'ok');
     if (!hasScrolledToStep2 && !reducedMotion.matches) {
@@ -1965,7 +1828,7 @@ async function runStep1(source = null) {
     // Step 1 already shows the new pick, so the old shape is gone from view.
     // Keeping it around would let Generate quietly build it anyway.
     clearCurrent();
-    setPill(1, 'Start here', 'accent');
+    setPill(1, '');
     showAlert('alert1', 'err',
       `${esc(e.message || 'Something went wrong.')} <button type="button" class="retry" id="retryStep1">Try again</button>`);
     const retry = $('retryStep1');
@@ -2000,7 +1863,7 @@ function wireDropzone(dzId, inputId, fileLabelId, onPick) {
   input.addEventListener('change', () => {
     const f = input.files[0];
     if (!f || step1Busy) return;
-    setDzFile(fileLabelId, `✓ ${f.name} — drop another to replace`);
+    setDzFile(fileLabelId, `✓ ${f.name}`);
     onPick(f);
     // The file now lives in `current`. Clearing the input means picking the
     // same file again still fires "change" and re-runs the trace.
@@ -2038,7 +1901,7 @@ $('btnExample').addEventListener('click', async () => {
     if (mode !== 'png') setMode('png');
     setInputFile($('file'), new File([blob], 'dino.png', { type: 'image/png' }));
   } catch (e) {
-    showAlert('alert1', 'err', 'Could not load the example image.');
+    showAlert('alert1', 'err', 'Could not load the example.');
   }
 });
 
@@ -2055,7 +1918,7 @@ $('btnTrace').addEventListener('click', () => withBusy($('btnTrace'), async () =
     const entry = await traceSource(current.source, 'alert2');
     setCurrent(entry);
     clearAlert('alert2');
-    setPill(2, 'Updated ✓', 'ok');
+    setPill(2, 'Done ✓', 'ok');
     // A slider moved while this was running is not in the outline just traced.
     if (traceSettingsKey() === entry.traceKey) clearTraceDirty();
     else markTraceDirty();
@@ -2063,8 +1926,8 @@ $('btnTrace').addEventListener('click', () => withBusy($('btnTrace'), async () =
     // The outline from before is still what Generate would use, so put it
     // back on screen rather than leave a blank that hides it.
     showOutlinePreview();
-    setPill(2, 'Ready', 'accent');
-    showAlert('alert2', 'err', `${esc(e.message || 'Trace failed.')} The previous outline is still in use.`);
+    setPill(2, '');
+    showAlert('alert2', 'err', `${esc(e.message || 'Trace failed.')} Still using the old outline.`);
   }
 }));
 
@@ -2080,7 +1943,7 @@ $('btnRun').addEventListener('click', () => withBusy($('btnRun'), async () => {
     // the inputs now describe, so the cutter matches the numbers on screen.
     if (current.source.kind === 'grid') {
       const spec = gridSpecFromInputs();
-      if (!spec) throw new Error('Enter valid grid dimensions first (5–300 mm cells, up to 40×40).');
+      if (!spec) throw new Error('Up to 40×40 cells, each 5–300 mm.');
       if (!sameGridSpec(spec, current.source.spec)) {
         setCurrent(await traceSource({ kind: 'grid', spec }, 'alert3'));
         setPill(3, 'Working…', 'busy');
@@ -2110,7 +1973,7 @@ $('btnRun').addEventListener('click', () => withBusy($('btnRun'), async () => {
       $('resultPanel').scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   } catch (e) {
-    setPill(3, current ? 'Ready' : 'Waiting for a shape', current ? 'accent' : '');
+    setPill(3, '');
     showAlert('alert3', 'err', esc(e.message || 'Generation failed.'));
     $('stlStatus').textContent = '';
   }
@@ -2206,8 +2069,8 @@ let viewerShowsSource = false;
 function showViewerHint() {
   const touch = window.matchMedia('(pointer: coarse)').matches;
   const how = !touch ? 'Drag to rotate · scroll to zoom'
-    : turning ? 'Drag with one finger to rotate · pinch to zoom' : '';
-  const what = viewerShowsSource ? 'Your uploaded model — generate in step 3 to see the cutter.' : '';
+    : turning ? 'Drag to rotate · pinch to zoom' : '';
+  const what = viewerShowsSource ? 'Your model.' : '';
   $('stlStatus').textContent = [what, how].filter(Boolean).join(' ');
 }
 
@@ -2246,7 +2109,7 @@ function initStlViewer() {
     renderer.setSize(w, h, false);
     renderer.setPixelRatio(window.devicePixelRatio || 1);
   } catch (e) {
-    $('stlStatus').textContent = '3D preview isn’t available in this browser — the STL still downloads fine.';
+    $('stlStatus').textContent = 'No 3D preview in this browser. The download still works.';
     return false;
   }
 
@@ -2289,6 +2152,61 @@ function initStlViewer() {
   return true;
 }
 
+// An STL is flat triangles, and lit that way a round wall looks like a row of
+// panels. Blend the light across neighbours that meet at a small angle, and
+// leave real corners sharp.
+const SMOOTH_BELOW_DEG = 22;
+function smoothNormals(geom) {
+  const pos = geom.attributes.position.array;
+  const corners = pos.length / 3;
+  const facing = new Float32Array(pos.length);   // per corner: its triangle's direction, length 1
+  const area = new Float32Array(corners);
+  for (let i = 0; i < pos.length; i += 9) {
+    const ux = pos[i + 3] - pos[i], uy = pos[i + 4] - pos[i + 1], uz = pos[i + 5] - pos[i + 2];
+    const vx = pos[i + 6] - pos[i], vy = pos[i + 7] - pos[i + 1], vz = pos[i + 8] - pos[i + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    for (let c = 0; c < 9; c += 3) {
+      facing[i + c] = nx / len; facing[i + c + 1] = ny / len; facing[i + c + 2] = nz / len;
+      area[(i + c) / 3] = len;
+    }
+  }
+
+  // Chain together the corners that sit at the same point.
+  const size = 2 ** Math.ceil(Math.log2(corners * 2 + 1));
+  const slots = new Int32Array(size).fill(-1);   // hash table of each point's newest corner
+  const next = new Int32Array(corners).fill(-1);
+  const bits = new Int32Array(pos.buffer, pos.byteOffset, pos.length);
+  const slotOf = new Int32Array(corners);
+  for (let c = 0; c < corners; c++) {
+    const p = c * 3;
+    let h = Math.imul(bits[p], 73856093) ^ Math.imul(bits[p + 1], 19349663) ^ Math.imul(bits[p + 2], 83492791);
+    h = (h ^ (h >>> 15)) & (size - 1);
+    for (; slots[h] >= 0; h = (h + 1) & (size - 1)) {
+      const q = slots[h] * 3;
+      if (pos[p] === pos[q] && pos[p + 1] === pos[q + 1] && pos[p + 2] === pos[q + 2]) break;
+    }
+    next[c] = slots[h];
+    slots[h] = c;
+    slotOf[c] = h;
+  }
+
+  const limit = Math.cos(THREE.MathUtils.degToRad(SMOOTH_BELOW_DEG));
+  const normals = new Float32Array(pos.length);
+  for (let c = 0; c < corners; c++) {
+    const p = c * 3;
+    let x = 0, y = 0, z = 0;
+    for (let o = slots[slotOf[c]]; o >= 0; o = next[o]) {
+      const q = o * 3;
+      if (facing[p] * facing[q] + facing[p + 1] * facing[q + 1] + facing[p + 2] * facing[q + 2] < limit) continue;
+      x += facing[q] * area[o]; y += facing[q + 1] * area[o]; z += facing[q + 2] * area[o];
+    }
+    const len = Math.hypot(x, y, z) || 1;
+    normals[p] = x / len; normals[p + 1] = y / len; normals[p + 2] = z / len;
+  }
+  geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+}
+
 function fitCameraToObject(obj) {
   if (!obj || !camera || !controls || !renderer) return;
   const box = new THREE.Box3().setFromObject(obj);
@@ -2303,7 +2221,7 @@ function fitCameraToObject(obj) {
   const fitDepth = size.z * 0.8;
   const fitSphere = sphere.radius / Math.sin(Math.min(vFov, hFov) / 2);
   const distance = Math.max(fitHeight, fitWidth, fitDepth, fitSphere) * 1.2;
-  const direction = new THREE.Vector3(1, 1, 1).normalize();
+  const direction = new THREE.Vector3(0.35, 1, 0.9).normalize();
 
   controls.minDistance = distance * 0.05;
   controls.maxDistance = distance * 4;
@@ -2337,15 +2255,18 @@ async function loadStl(url, isSourceModel) {
         // looks like a broken cutter rather than a rendering artefact.
         side: THREE.DoubleSide,
       });
+      smoothNormals(geom);
       stlMesh = new THREE.Mesh(geom, mat);
-      stlMesh.rotation.x = -Math.PI / 2;
+      // The file stands on its rim, ready to print, and is mirrored seen from
+      // above. Turned over it is the way it is used, and matches the picture.
+      if (isSourceModel) stlMesh.rotation.set(-Math.PI / 2, 0, 0);
+      else stlMesh.rotation.set(Math.PI / 2, 0, Math.PI);
       scene.add(stlMesh);
 
       const box = new THREE.Box3().setFromObject(stlMesh);
       const center = box.getCenter(new THREE.Vector3());
       const size = box.getSize(new THREE.Vector3());
-      // Center horizontally but rest the model ON the floor grid like a print
-      // bed — the exported STL has its base at z=0.
+      // In the middle of the floor grid, and resting on it.
       stlMesh.position.x -= center.x;
       stlMesh.position.z -= center.z;
       stlMesh.position.y -= box.min.y;
@@ -2355,13 +2276,12 @@ async function loadStl(url, isSourceModel) {
       $('viewerPlaceholder').style.display = 'none';
       setViewerStale(false);
       viewerShowsSource = isSourceModel;
-      $('flipNote').hidden = isSourceModel;
       setTurning(turning);
     }, undefined, () => {
-      status.textContent = 'Could not load the 3D preview — the STL still downloads fine.';
+      status.textContent = 'Could not load the 3D preview. The download still works.';
     });
   } catch (e) {
-    status.textContent = 'Could not load the 3D viewer — the STL still downloads fine.';
+    status.textContent = 'Could not load the 3D preview. The download still works.';
   }
 }
 </script>

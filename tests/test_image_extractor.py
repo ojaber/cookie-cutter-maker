@@ -128,7 +128,7 @@ def test_extract_foreground_mask_complex_disabled_raises(monkeypatch):
     rng = np.random.default_rng(0)
     arr = rng.integers(0, 256, size=(96, 96, 3), dtype=np.uint8)
     img = Image.fromarray(arr, "RGB")
-    with pytest.raises(ValueError, match="Background Removal"):
+    with pytest.raises(ValueError, match="plain background"):
         ie.extract_foreground_mask(img, mode="auto")
 
 
@@ -146,5 +146,5 @@ def test_extract_foreground_mask_dashed_raises_when_gaps_too_wide():
         for y in range(8, 88, 20):
             d.point((x, y), fill=0)
     # Classifier may or may not call this dashed; force the mode to exercise the path.
-    with pytest.raises(ValueError, match="(?i)dashed"):
+    with pytest.raises(ValueError, match="separate pieces"):
         ie.extract_foreground_mask(img, mode="dashed")

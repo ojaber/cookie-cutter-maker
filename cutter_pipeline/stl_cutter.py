@@ -1,42 +1,29 @@
 from __future__ import annotations
+from collections.abc import Sequence
 from pathlib import Path
 
-import numpy as np
+import shapely
 import trimesh
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import Polygon
 from shapely.geometry.polygon import orient
 
-from cutter_pipeline.cutouts import HoleReport, cutout_solid, usable_holes
+from cutter_pipeline.cutouts import HoleReport, hole_solids, usable_holes
+from cutter_pipeline.tapered_solid import polygons, tapered_solid
 
 MIN_BEVEL_TOP_WALL_MM = 0.45
+# How far the brace on the rim runs on into the wall, so the two become one.
+_OVERLAP_MM = 0.2
+# The narrowest space outside the cookie worth keeping open.
+_MIN_POCKET_MM = 2.0
 
 
-def _union_solids(meshes: list) -> "trimesh.Trimesh | None":
-    """Boolean-union a list of watertight primitive solids into one manifold
-    mesh. Each input must be a closed (watertight) solid; the result is a single
-    watertight, manifold ``Trimesh`` suitable for 3D printing.
-
-    Falls back to a plain concatenation if the boolean backend is unavailable or
-    fails, so STL generation never hard-crashes.
-    """
-    solids = [m for m in meshes if m is not None and len(m.faces) > 0]
-    if not solids:
-        return None
-    if len(solids) == 1:
-        return solids[0]
+def _combine(solids: list[trimesh.Trimesh], cuts: Sequence[trimesh.Trimesh] = ()) -> trimesh.Trimesh:
+    """Merge closed solids into one and take the cuts out of it."""
     try:
-        result = trimesh.boolean.union(solids)
-    except MemoryError:
-        # Not a backend failure: gluing the parts together instead would hand
-        # back a broken cutter without saying so.
-        raise
-    except Exception:
-        result = trimesh.util.concatenate(solids)
-        result.merge_vertices()
-        return result
-    if isinstance(result, trimesh.Scene):
-        result = trimesh.util.concatenate(result.dump())
-    return result
+        mesh = trimesh.boolean.union(solids) if len(solids) > 1 else solids[0]
+        return trimesh.boolean.difference([mesh, *cuts]) if cuts else mesh
+    except ValueError as exc:
+        raise ValueError("Could not build this shape. Try a wider cutter or a thinner wall.") from exc
 
 
 def _round_corners(poly, r: float):
@@ -54,64 +41,65 @@ def _round_corners(poly, r: float):
     return opened
 
 
-def _sample_ring(coords, n: int):
-    if coords[0] != coords[-1]:
-        coords = list(coords) + [coords[0]]
-    line = LineString(coords)
-    return [line.interpolate(line.length * (i / n)).coords[0] for i in range(n)]
+def _fill_tight_corners(shape: Polygon, r: float) -> Polygon:
+    """Round the inner corners of ``shape`` by radius ``r``. The wall has to
+    reach into them, and it would end in a sliver."""
+    if r <= 0:
+        return shape
+    filled = shape.buffer(r, join_style=1).buffer(-r, join_style=1)
+    if not any(g.interiors for g in polygons(filled)):
+        return filled
+    # That also shut a gap leading to a space, like the mouth of a C, and the
+    # space would be lost. Leave those gaps as they are.
+    closed = max(polygons(filled), key=lambda g: g.area)
+    shut = [
+        g for g in polygons(filled.difference(shape))
+        if g.distance(closed.exterior) < 1e-6 and any(g.distance(ring) < 1e-6 for ring in closed.interiors)
+    ]
+    opened = filled.difference(shapely.union_all(shut)).buffer(0)
+    return shape if any(g.interiors for g in polygons(opened)) else opened
 
 
-def _create_chamfer(
-    wall_face: Polygon,
-    base_z: float,
-    chamfer_h_mm: float,
-    chamfer_out_mm: float,
-) -> trimesh.Trimesh | None:
-    """Build a SOLID chamfer brace in the inner corner where the cutting wall
-    meets the top of the flange shelf.
+def _brace(wall: Polygon, z: float, height: float, out: float, wall_mm: float) -> trimesh.Trimesh | None:
+    """The slope that joins the wall to the rim: ``out`` wide on top of the rim
+    and down to nothing ``height`` further up the wall."""
+    if height <= 0 or out <= 0:
+        return None
+    # In a narrow gap, like the mouth of a C, the two sides would meet and put
+    # a floor across the space behind it. Make the brace smaller instead.
+    while any(g.interiors for g in polygons(wall.buffer(1.1 * out, join_style=1))):
+        out, height = out / 2, height / 2
+        if out < _OVERLAP_MM / 4:
+            return None
+    inside = min(_OVERLAP_MM, wall_mm / 3)
+    tip = max(polygons(wall.buffer(-inside, join_style=1)), key=lambda g: g.area, default=None)
+    if tip is None:
+        return None
+    return tapered_solid(wall.buffer(out, join_style=1), tip, z, z, z + height * (1 + inside / out))
 
-    Widest on the flange top (z=``base_z``, extending ``chamfer_out_mm`` outward
-    from the wall) and shrinking to zero at z=``base_z`` + ``chamfer_h_mm``,
-    forming a chamfer that braces the wall-to-flange junction. Built as stacked
-    extruded ring slices so the result is a watertight solid the slicer unions
-    with the rest.
+
+def _pocket_cuts(
+    wall: Polygon, rim: Polygon, slope: float, rim_h: float, straight_h: float, total_h: float
+) -> list[trimesh.Trimesh]:
+    """What to take out where the wall runs all the way round a space outside
+    the cookie, like the middle of a C with a narrow mouth.
+
+    The space gets the same sloped edge as the rest of the wall, and stays open
+    through the rim where there is room. A sliver is left solid.
     """
-    if chamfer_h_mm <= 0 or chamfer_out_mm <= 0:
-        return None
-
-    steps = max(2, int(np.ceil(chamfer_h_mm / 0.3)))
-    meshes: list[trimesh.Trimesh] = []
-    for i in range(steps):
-        z0 = base_z + chamfer_h_mm * (i / steps)
-        z1 = base_z + chamfer_h_mm * ((i + 1) / steps)
-        t_mid = (i + 0.5) / steps
-        width = chamfer_out_mm * (1.0 - t_mid)
-        if width <= 1e-6:
-            continue
-        ring = wall_face.buffer(width, join_style=1).difference(wall_face)
-        if ring.is_empty:
-            continue
-        ring_parts = list(ring.geoms) if ring.geom_type == "MultiPolygon" else [ring]
-        for part in ring_parts:
-            if part.is_empty:
+    cuts = []
+    for ring in wall.interiors:
+        for space in polygons(Polygon(ring).buffer(0)):
+            if space.buffer(-_MIN_POCKET_MM / 2).is_empty:
                 continue
-            mesh = trimesh.creation.extrude_polygon(part, z1 - z0, engine="earcut")
-            mesh.apply_translation([0, 0, z0])
-            meshes.append(mesh)
-
-    if not meshes:
-        return None
-    # Union rather than concatenate: the slices only touch face to face, so
-    # gluing them leaves shared edges with four faces on them and the brace is
-    # not one solid.
-    return _union_solids(meshes)
-
-
-def _align_ring_phase(reference: np.ndarray, ring: np.ndarray) -> np.ndarray:
-    # Keep vertex indexing consistent between neighboring rings to avoid twisted strips.
-    distances = np.linalg.norm(ring - reference[0], axis=1)
-    shift = int(np.argmin(distances))
-    return np.roll(ring, -shift, axis=0)
+            past = 0.1 * (total_h - straight_h)   # runs on for a clean cut
+            wider = space.buffer(1.1 * slope, join_style=1) if slope > 0 and past > 0 else None
+            top = total_h + (past if wider is not None else 1.0)
+            cuts.append(tapered_solid(space, wider, rim_h, straight_h if wider is not None else top, top))
+    if rim_h > 0:
+        for ring in rim.interiors:
+            cuts += [tapered_solid(g, None, -1.0, rim_h + _OVERLAP_MM, rim_h) for g in polygons(Polygon(ring).buffer(0))]
+    return cuts
 
 
 def polygon_to_cookie_cutter_stl(
@@ -128,14 +116,17 @@ def polygon_to_cookie_cutter_stl(
     bevel_top_wall_mm: float = 0.5,
     bottom_wall_mm: float = None,
     cutting_wall_h_mm: float = None,
-    samples: int = 520,
     cleanup_mm: float = 0.5,
     drop_holes: bool = True,
     min_component_area_mm2: float = 25.0,
     tip_smooth_mm: float = 0.6,
 ) -> HoleReport:
     """Write the cutter to ``out_path``. Returns how many of the outline's
-    holes it cuts, which is none when ``drop_holes`` is set."""
+    holes it cuts, which is none when ``drop_holes`` is set.
+
+    The cookie is ``polygon``, ``target_width_mm`` wide. The wall stands around
+    it, so its thickness takes nothing away from the cookie.
+    """
     # Normalise orientation so exterior is CCW (helps keep triangle winding consistent)
     poly = orient(polygon.buffer(0), sign=1.0)
     if poly.is_empty:
@@ -152,42 +143,19 @@ def polygon_to_cookie_cutter_stl(
 
     def to_mm(ring) -> Polygon:
         shape = Polygon([(x * scale, y * scale) for x, y in ring.coords]).buffer(0)
-        if cleanup_mm > 0:
-            shape = shape.buffer(cleanup_mm, join_style=1, cap_style=2).buffer(
-                -cleanup_mm, join_style=1, cap_style=2
-            )
-        if tip_smooth_mm > 0:
-            # Smooth high-curvature tips so the inner offset doesn't collapse to nothing
-            shape = shape.buffer(tip_smooth_mm, join_style=1, cap_style=1).buffer(
-                -tip_smooth_mm, join_style=1, cap_style=1
-            )
-        return shape
+        return _fill_tight_corners(shape, max(cleanup_mm, tip_smooth_mm))
 
-    scaled = to_mm(poly.exterior)
-    if scaled.geom_type == "MultiPolygon":
-        parts = [g for g in scaled.geoms if g.area >= min_component_area_mm2]
-        if not parts:
-            parts = [max(scaled.geoms, key=lambda g: g.area)]
-        scaled = parts[0]
-
-    # Ensure inner offset doesn't collapse; grow outline if needed to preserve minimum wall.
-    grow = 0.0
-    for _ in range(10):
-        inner = scaled.buffer(-(wall_mm), join_style=1, cap_style=2).buffer(0)
-        if not inner.is_empty and inner.area > 0:
-            break
-        grow += 0.5
-        scaled = scaled.buffer(0.5, join_style=1, cap_style=2).buffer(0)
-    else:
-        raise ValueError("Inner offset collapsed. Increase target_width_mm or reduce wall_mm.")
+    cookie = max(polygons(to_mm(poly.exterior)), key=lambda g: g.area, default=None)
+    if cookie is None:
+        raise ValueError("Invalid polygon bounds")
+    cookie = Polygon(cookie.exterior)
+    wall = cookie.buffer(wall_mm, join_style=1)
 
     # Offset the flange with mitre joins (sharp corners by default), then round
     # the outer corners only by the explicit corner-radius slider. This matches
     # the grid cutter's behavior so both are controlled solely by the slider.
-    outer_flange = _round_corners(
-        scaled.buffer(flange_out_mm, join_style=2, mitre_limit=2.0).buffer(0),
-        flange_corner_radius_mm,
-    )
+    rim = wall.buffer(flange_out_mm, join_style=2, mitre_limit=2.0).buffer(0)
+    outer_flange = _round_corners(Polygon(rim.exterior), flange_corner_radius_mm)
 
     # If user supplied cutting-edge controls, they override the built-in bevel defaults.
     if bottom_wall_mm is not None and cutting_wall_h_mm is not None:
@@ -197,157 +165,37 @@ def polygon_to_cookie_cutter_stl(
     bevel_h_mm = max(0.0, min(bevel_h_mm, total_h_mm))
     # Keep cutter tips from becoming unprintably thin/brittle.
     target_top_wall = min(max(bevel_top_wall_mm, MIN_BEVEL_TOP_WALL_MM), wall_mm)
-    bevel_start_z = total_h_mm - bevel_h_mm
 
-    def _sample(coords):
-        return np.array(_sample_ring(coords, samples))
+    # The side facing the cookie is one straight cut from top to bottom. All
+    # the shaping happens on the outside.
+    slope = wall_mm - target_top_wall if bevel_h_mm > 0 else 0.0
+    straight_h = total_h_mm - bevel_h_mm if slope > 0 else total_h_mm
+    outside = Polygon(wall.exterior)
+    edge = outside.buffer(-slope, join_style=1) if slope > 0 else None
+    solids = [tapered_solid(outside, edge, 0.0, straight_h, total_h_mm)]
+    has_rim = flange_out_mm > 0 and flange_h_mm > 0
+    if has_rim:
+        solids.append(tapered_solid(outer_flange, None, 0.0, flange_h_mm, flange_h_mm))
+        brace_h = min(flange_chamfer_mm, total_h_mm - flange_h_mm)
+        solids.append(_brace(outside, flange_h_mm, brace_h, min(flange_chamfer_mm, flange_out_mm), wall_mm))
 
-    def _offset_outer(poly: Polygon, delta: float) -> Polygon | None:
-        if delta <= 0:
-            return poly
-        out = poly.buffer(-delta, join_style=1, cap_style=2).buffer(0)
-        if out.is_empty:
-            return None
-        if out.geom_type == "MultiPolygon":
-            out = max(out.geoms, key=lambda g: g.area)
-        if out.is_empty or out.area <= 0:
-            return None
-        return out
-
-    use_taper = bevel_h_mm > 0 and target_top_wall < wall_mm
-    top_outer = None
-    if use_taper:
-        top_outer = _offset_outer(scaled, wall_mm - target_top_wall)
-        if top_outer is None or top_outer.area <= inner.area:
-            use_taper = False
-
-    if use_taper:
-        outer = orient(scaled, sign=1.0)
-        inner_oriented = orient(inner, sign=1.0)
-        top_outer = orient(top_outer, sign=1.0)
-
-        outer_ring = _sample(list(outer.exterior.coords))
-        inner_ring = _sample(list(inner_oriented.exterior.coords))[::-1]
-
-        rings: list[tuple[np.ndarray, float]] = []
-
-        def add_ring(ring: np.ndarray, z: float) -> int:
-            rings.append((ring, z))
-            return (len(rings) - 1) * samples
-
-        def strip(a_off: int, b_off: int, flip: bool = False):
-            faces = []
-            for i in range(samples):
-                a0 = a_off + i
-                a1 = a_off + ((i + 1) % samples)
-                b0 = b_off + i
-                b1 = b_off + ((i + 1) % samples)
-                if not flip:
-                    faces.append([a0, a1, b1])
-                    faces.append([a0, b1, b0])
-                else:
-                    faces.append([a0, b1, a1])
-                    faces.append([a0, b0, b1])
-            return faces
-
-        taper_depth_mm = wall_mm - target_top_wall
-        taper_steps = max(2, int(np.ceil(bevel_h_mm / 0.25)))
-        outer_sections: list[tuple[np.ndarray, float]] = [(outer_ring, 0.0)]
-        if bevel_start_z > 0:
-            outer_sections.append((outer_ring, bevel_start_z))
-
-        prev_ring = outer_ring
-        for step in range(1, taper_steps + 1):
-            t = step / taper_steps
-            z = bevel_start_z + (bevel_h_mm * t)
-            delta = taper_depth_mm * t
-            section_poly = _offset_outer(outer, delta)
-            if section_poly is None or section_poly.area <= inner.area:
-                section_poly = top_outer
-            section_poly = orient(section_poly, sign=1.0)
-            section_ring = _sample(list(section_poly.exterior.coords))
-            section_ring = _align_ring_phase(prev_ring, section_ring)
-            outer_sections.append((section_ring, z))
-            prev_ring = section_ring
-
-        outer_ids = [add_ring(ring, z) for ring, z in outer_sections]
-        inner_ids = [add_ring(inner_ring, 0.0)]
-        if bevel_start_z > 0:
-            inner_ids.append(add_ring(inner_ring, bevel_start_z))
-        inner_ids.append(add_ring(inner_ring, total_h_mm))
-
-        # Close the gap between the outer and inner rings at each end. Without
-        # these the body is a bare tube: the boolean union below refuses an
-        # open mesh, quietly falls back to gluing the wall, flange and chamfer
-        # together as three overlapping shells, and the exported STL is left
-        # with a hole you can see straight through in any viewer that culls
-        # back faces.
-        def annulus(outer_off: int, inner_off: int, outer_xy, inner_xy, flip: bool):
-            # The inner ring is wound opposite the outer one, which is what
-            # keeps the wall normals facing the right way. Matching the two
-            # index-for-index would therefore twist the cap into a bowtie, so
-            # walk the inner ring backwards from whichever vertex sits nearest
-            # the start of the outer one.
-            k = int(np.argmin(np.linalg.norm(inner_xy - outer_xy[0], axis=1)))
-            out = []
-            for i in range(samples):
-                a0 = outer_off + i
-                a1 = outer_off + ((i + 1) % samples)
-                b0 = inner_off + ((k - i) % samples)
-                b1 = inner_off + ((k - i - 1) % samples)
-                if not flip:
-                    out.append([a0, a1, b1])
-                    out.append([a0, b1, b0])
-                else:
-                    out.append([a0, b1, a1])
-                    out.append([a0, b0, b1])
-            return out
-
-        faces = []
-        for a, b in zip(outer_ids, outer_ids[1:]):
-            faces += strip(a, b, flip=False)
-        for a, b in zip(inner_ids, inner_ids[1:]):
-            faces += strip(b, a, flip=True)
-        # Bottom (sits on the bed) and top (the cutting edge).
-        faces += annulus(outer_ids[0], inner_ids[0], outer_ring, inner_ring, flip=True)
-        faces += annulus(outer_ids[-1], inner_ids[-1], outer_sections[-1][0], inner_ring, flip=False)
-
-        verts = np.vstack([np.column_stack([r, np.full((samples, 1), z)]) for r, z in rings])
-        body = trimesh.Trimesh(vertices=verts, faces=faces, process=False)
-    else:
-        # A polygon with a hole extrudes to a closed annular prism, caps
-        # included. Keep them: `_union_solids` needs every input to be a solid.
-        extrude_kwargs = {"engine": "earcut"}
-        body_poly = Polygon(scaled.exterior.coords, holes=[inner.exterior.coords])
-        body = trimesh.creation.extrude_polygon(body_poly, total_h_mm, **extrude_kwargs)
-
-    flange_poly = Polygon(outer_flange.exterior.coords, holes=[scaled.exterior.coords])
-    flange = trimesh.creation.extrude_polygon(flange_poly, flange_h_mm, engine="earcut")
-
-    # Add a solid chamfer brace at the wall-to-flange junction if requested.
-    parts_to_join = [body, flange]
-    if flange_chamfer_mm > 0:
-        chamfer_out = min(flange_chamfer_mm, flange_out_mm)
-        # Brace sits on top of the flange shelf and rises up the wall,
-        # without exceeding the wall's remaining height.
-        chamfer_h = min(flange_chamfer_mm, max(0.0, total_h_mm - flange_h_mm))
-        chamfer = _create_chamfer(scaled, flange_h_mm, chamfer_h, chamfer_out)
-        if chamfer is not None:
-            parts_to_join.append(chamfer)
+    cuts = _pocket_cuts(wall, rim, slope, flange_h_mm if has_rim else -1.0, straight_h, total_h_mm)
+    cuts.append(tapered_solid(cookie, None, -1.0, total_h_mm + 1.0, total_h_mm + 1.0))
+    mesh = _combine([m for m in solids if m is not None], cuts)
 
     wanted = [] if drop_holes else [h for h in map(to_mm, poly.interiors) if h.geom_type == "Polygon"]
-    holes = usable_holes(wanted, inner, wall_mm)
+    holes = usable_holes(wanted, cookie, wall_mm)
     if holes:
-        parts_to_join.append(cutout_solid(
+        extra = hole_solids(
             holes,
-            scaled.buffer(-wall_mm / 2),
+            cookie.buffer(wall_mm / 2),
             wall_mm=wall_mm,
             tip_mm=target_top_wall,
             total_h_mm=total_h_mm,
             taper_h_mm=bevel_h_mm,
             bar_h_mm=flange_h_mm,
-        ))
-    mesh = _union_solids(parts_to_join)
+        )
+        mesh = _combine([_combine([mesh, *extra.walls], extra.hollows), *extra.bars])
 
     # Fix normals and enforce outward-facing winding so slicers don't see the mesh inside-out
     if not mesh.is_winding_consistent:

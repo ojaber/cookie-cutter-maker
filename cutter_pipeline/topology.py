@@ -84,4 +84,4 @@ def grid_hint(binary: np.ndarray, resolved: Topology) -> str | None:
     cells = [b for b in boxes if b > 0.005 * outline]
     if len(cells) < 3 or np.std(cells) > 0.3 * np.mean(cells) or sum(cells) < 0.6 * outline:
         return None
-    return "This looks like a grid. If it is one, set Shape type to Grid."
+    return "Is this a grid? Set Shape type to Grid."

@@ -10,13 +10,11 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-import numpy as np
 import trimesh
 from shapely.geometry import Polygon, box
 from shapely.geometry.base import BaseGeometry
-from shapely.ops import unary_union
 
-from cutter_pipeline.layered_solid import Slab, mesh_from_slabs
+from cutter_pipeline.tapered_solid import polygons, tapered_solid
 
 # The thinnest strip of dough worth leaving between two walls. Anything less
 # tears, or stays stuck in the cutter.
@@ -24,7 +22,6 @@ MIN_DOUGH_MM = 2.0
 # The narrowest gap left inside a hole's own wall.
 MIN_OPENING_MM = 1.0
 BAR_WIDTH_MM = 3.0
-_MAX_TAPER_STEPS = 40
 
 
 class HoleReport(NamedTuple):
@@ -64,7 +61,15 @@ def _bars(hole: Polygon, reach: BaseGeometry) -> list[BaseGeometry]:
     return bars
 
 
-def cutout_solid(
+class HoleSolids(NamedTuple):
+    """Add ``walls``, take ``hollows`` out, then add ``bars``."""
+
+    walls: list[trimesh.Trimesh]
+    hollows: list[trimesh.Trimesh]
+    bars: list[trimesh.Trimesh]
+
+
+def hole_solids(
     holes: list[Polygon],
     reach: BaseGeometry,
     *,
@@ -73,30 +78,27 @@ def cutout_solid(
     total_h_mm: float,
     taper_h_mm: float,
     bar_h_mm: float,
-) -> trimesh.Trimesh:
-    """The walls around ``holes`` and the bars holding them, as one solid.
+) -> HoleSolids:
+    """The walls around ``holes`` and the bars that hold them.
 
     ``reach`` is how far out the bars go. It should end inside the outer wall,
     so that joining the two gives one piece.
     """
-
-    def walls(thickness: float) -> BaseGeometry:
-        # The side facing the dough stays straight, like the outer wall's.
-        return unary_union([h.difference(h.buffer(-thickness, join_style=1)) for h in holes])
-
-    steps = 0
-    if taper_h_mm > 0 and tip_mm < wall_mm:
-        steps = min(max(2, int(np.ceil(taper_h_mm / 0.5))), _MAX_TAPER_STEPS)
-    straight_h = total_h_mm - taper_h_mm if steps else total_h_mm
-    slabs = [Slab(walls(wall_mm), 0.0, straight_h)]
-    for step in range(steps):
-        thickness = wall_mm + (tip_mm - wall_mm) * (step + 0.5) / steps
-        slabs.append(Slab(
-            walls(thickness),
-            straight_h + taper_h_mm * step / steps,
-            straight_h + taper_h_mm * (step + 1) / steps,
-        ))
+    # The side facing the dough stays straight, like the outer wall's. The
+    # slope is on the inside, and runs on past the top for a clean cut.
+    walls = [tapered_solid(h, None, 0.0, total_h_mm, total_h_mm) for h in holes]
+    hollows = []
+    for middle in (g for h in holes for g in polygons(h.buffer(-wall_mm, join_style=1))):
+        if taper_h_mm > 0 and tip_mm < wall_mm:
+            wider = middle.buffer(1.1 * (wall_mm - tip_mm), join_style=1)
+            straight_h, end = total_h_mm - taper_h_mm, total_h_mm + 0.1 * taper_h_mm
+            hollows.append(tapered_solid(middle, wider, -1.0, straight_h, end))
+        else:
+            hollows.append(tapered_solid(middle, None, -1.0, total_h_mm + 1.0, total_h_mm + 1.0))
     # Never more than half the height, or the bars would press into the dough.
-    bars = unary_union([bar for hole in holes for bar in _bars(hole, reach)])
-    slabs.append(Slab(bars, 0.0, min(max(bar_h_mm, 2.0), total_h_mm / 2)))
-    return mesh_from_slabs(slabs)
+    bar_h = min(max(bar_h_mm, 2.0), total_h_mm / 2)
+    bars = [
+        tapered_solid(bar, None, 0.0, bar_h, bar_h)
+        for hole in holes for piece in _bars(hole, reach) for bar in polygons(piece)
+    ]
+    return HoleSolids(walls, hollows, bars)
