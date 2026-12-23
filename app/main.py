@@ -1,7 +1,6 @@
 import asyncio
 import base64
 import contextlib
-import functools
 import hashlib
 import hmac
 import os
@@ -31,58 +30,12 @@ from fastapi.staticfiles import StaticFiles
 from prometheus_client import Counter, Histogram, Gauge, generate_latest, CONTENT_TYPE_LATEST
 import anyio
 
-from PIL import Image as _PILImage
-# Cap pixel count to defuse decompression bombs before PIL allocates a giant array.
-# Default PIL limit is ~89 MP — tighten to ~25 MP (≈5000×5000), which is more than
-# enough for a cookie-cutter outline.
-_PILImage.MAX_IMAGE_PIXELS = 25_000_000
 import zipfile
 
+from cutter_pipeline import rembg_enabled
+from app.worker import JobRejected, WorkerUnavailable, shared_pool
+
 _log = logging.getLogger(__name__)
-
-# ── Lazy pipeline imports ─────────────────────────────────────────────────────
-# numpy/scipy/scikit-image/trimesh take several seconds to import from cold
-# storage. Importing them at module load blocks uvicorn from binding the port,
-# so a host that sleeps when idle (e.g. Render's free tier) serves nothing at
-# all until they finish. These wrappers defer each import to first call —
-# python caches it in sys.modules, so the cost is paid once — and
-# _warm_imports() preloads them in the background once the server is listening.
-# Call sites stay unchanged.
-
-
-def trace_png_to_polygon(*args, **kwargs):
-    from cutter_pipeline.trace_outline import trace_png_to_polygon as _f
-    return _f(*args, **kwargs)
-
-
-def build_grid_trace(*args, **kwargs):
-    from cutter_pipeline.grid_spec import build_grid_trace as _f
-    return _f(*args, **kwargs)
-
-
-def grid_size_mm(*args, **kwargs):
-    from cutter_pipeline.grid_spec import grid_size_mm as _f
-    return _f(*args, **kwargs)
-
-
-def generate_stl_from_trace(*args, **kwargs):
-    from cutter_pipeline.stl_dispatch import generate_stl_from_trace as _f
-    return _f(*args, **kwargs)
-
-
-def trace_result_to_dict(*args, **kwargs):
-    from cutter_pipeline.trace_meta import trace_result_to_dict as _f
-    return _f(*args, **kwargs)
-
-
-def trace_result_from_payload(*args, **kwargs):
-    from cutter_pipeline.trace_meta import trace_result_from_payload as _f
-    return _f(*args, **kwargs)
-
-
-def extract_outline_from_stl(*args, **kwargs):
-    from cutter_pipeline.stl_extractor import extract_outline_from_stl as _f
-    return _f(*args, **kwargs)
 
 
 def _openai_error_cls() -> type[BaseException]:
@@ -106,22 +59,16 @@ def _generate_outline_png(prompt: str, out_path: str) -> None:
     _f(prompt, out_path)
 
 
-def _warm_imports() -> None:
-    """Preload the heavy geometry stack so the first real request doesn't wait
-    on it. Runs in a worker thread after the server is already accepting
-    connections, so it never delays startup."""
+def _warm_worker() -> None:
+    """Load the geometry stack before the first request needs it. Runs in a
+    thread once the server is already accepting connections, so a host that
+    sleeps when idle can answer straight away."""
     started = time.perf_counter()
     try:
-        import cutter_pipeline.trace_outline  # noqa: F401
-        import cutter_pipeline.stl_dispatch  # noqa: F401
-        import cutter_pipeline.stl_extractor  # noqa: F401
-        import cutter_pipeline.grid_spec  # noqa: F401
-        import cutter_pipeline.trace_meta  # noqa: F401
-        import trimesh  # noqa: F401
+        _pool.warm()
     except Exception:
-        # Not fatal: whichever import failed will be retried on first use and
-        # surface a real error to that request.
-        _log.exception("Background warmup failed; imports will happen on first use.")
+        # Not fatal: the first job tries again and reports its own failure.
+        _log.exception("Pipeline warmup failed; a worker will start on first use.")
         return
     _log.info("Pipeline warmup finished in %.2fs.", time.perf_counter() - started)
 
@@ -224,7 +171,7 @@ _log.info(
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
     # Fire-and-forget: the port is already bound by the time this runs.
-    warmup = asyncio.create_task(anyio.to_thread.run_sync(_warm_imports))
+    warmup = asyncio.create_task(anyio.to_thread.run_sync(_warm_worker))
     yield
     warmup.cancel()
     with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -233,11 +180,6 @@ async def _lifespan(app: FastAPI):
 
 app = FastAPI(title="Cookie Cutter Maker", version="0.2.0", lifespan=_lifespan)
 
-
-async def _run(func, *args, **kwargs):
-    """Run blocking pipeline work on a worker thread so the event loop stays
-    responsive (health checks, other requests) during heavy tracing/meshing."""
-    return await anyio.to_thread.run_sync(functools.partial(func, *args, **kwargs))
 
 # Reject uploads larger than this to avoid disk/memory exhaustion.
 MAX_UPLOAD_BYTES = _env_number("MAX_UPLOAD_BYTES", 20 * 1024 * 1024)
@@ -267,6 +209,30 @@ _HEAVY_PATHS = {
 }
 
 _heavy_semaphore = asyncio.Semaphore(max(HEAVY_CONCURRENCY, 1))
+
+# ── Job limits ────────────────────────────────────────────────────────────────
+# Tracing and meshing run in worker processes, so an input that needs too much
+# memory or time fails on its own instead of taking the site down with it.
+#   * JOB_MEMORY_MB       — what one job may allocate (0 = no limit). The
+#     default suits a 512 MB host running one job at a time: the server and an
+#     idle worker take about 110 MB between them. Off by default with rembg on,
+#     whose model alone needs several times as much.
+#   * JOB_TIMEOUT_SECONDS — how long one job may run. Keep the queue wait plus
+#     this under the browser's own 180 s timeout, or it gives up first.
+REMBG_ENABLED = rembg_enabled()
+JOB_MEMORY_MB = _env_number("JOB_MEMORY_MB", 0 if REMBG_ENABLED else 360)
+JOB_TIMEOUT_SECONDS = _env_number("JOB_TIMEOUT_SECONDS", 120, cast=float)
+
+_pool = shared_pool(
+    HEAVY_CONCURRENCY if HEAVY_CONCURRENCY > 0 else (os.cpu_count() or 1),
+    JOB_MEMORY_MB,
+    JOB_TIMEOUT_SECONDS,
+)
+
+
+async def _job(name: str, *args) -> Any:
+    """Run one of ``cutter_pipeline.jobs`` in a worker process."""
+    return await anyio.to_thread.run_sync(_pool.run, name, *args)
 _RATE_WINDOW_SECONDS = 60.0
 _rate_buckets: dict[str, deque] = {}
 
@@ -316,79 +282,19 @@ def _safe_name(name: str) -> str:
     return name
 
 
-async def _read_upload(file: UploadFile) -> bytes:
-    """Read an UploadFile into memory while enforcing MAX_UPLOAD_BYTES."""
-    chunks: list[bytes] = []
+async def _save_upload(file: UploadFile, dest: Path) -> None:
+    """Write an upload to ``dest`` while enforcing MAX_UPLOAD_BYTES."""
     total = 0
-    while True:
-        chunk = await file.read(1024 * 1024)
-        if not chunk:
-            break
-        total += len(chunk)
-        if total > MAX_UPLOAD_BYTES:
-            raise HTTPException(
-                status_code=413,
-                detail=f"Upload too large (max {MAX_UPLOAD_BYTES // (1024 * 1024)} MB).",
-            )
-        chunks.append(chunk)
-    return b"".join(chunks)
+    with dest.open("wb") as out:
+        while chunk := await file.read(1024 * 1024):
+            total += len(chunk)
+            if total > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Upload too large (max {MAX_UPLOAD_BYTES // (1024 * 1024)} MB).",
+                )
+            out.write(chunk)
 
-
-def _verify_image_bytes(content: bytes) -> None:
-    """Confirm the upload is actually a decodable image before we run the pipeline on it."""
-    from io import BytesIO
-    try:
-        with _PILImage.open(BytesIO(content)) as img:
-            img.verify()
-    except _PILImage.DecompressionBombError:
-        limit_mp = _PILImage.MAX_IMAGE_PIXELS * 2 // 1_000_000
-        raise HTTPException(
-            status_code=400,
-            detail=f"That image has too many pixels (over {limit_mp} megapixels). "
-            "Resize it to a few thousand pixels across and try again.",
-        )
-    except Exception:
-        raise HTTPException(status_code=400, detail="Uploaded file is not a valid image.")
-
-
-def _verify_stl_bytes(content: bytes) -> None:
-    """Confirm the upload is a valid STL file before we run the pipeline on it."""
-    import trimesh
-    try:
-        import tempfile
-        with tempfile.NamedTemporaryFile(suffix=".stl", delete=True) as tmp:
-            tmp.write(content)
-            tmp.flush()
-            mesh = trimesh.load(tmp.name, force="mesh")
-            if not hasattr(mesh, "vertices") or len(mesh.vertices) == 0:
-                raise HTTPException(status_code=400, detail="STL file is empty or invalid.")
-            if not hasattr(mesh, "faces") or len(mesh.faces) == 0:
-                raise HTTPException(status_code=400, detail="STL file has no faces.")
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(status_code=400, detail="Uploaded file is not a valid STL.")
-
-
-def _measure_stl_xy_mm(stl_path: Path) -> tuple[float, float]:
-    import trimesh
-
-    mesh = trimesh.load(str(stl_path), force="mesh")
-    if not hasattr(mesh, "vertices") or len(mesh.vertices) == 0:
-        raise ValueError("STL file is empty or invalid.")
-    vertices_2d = mesh.vertices[:, :2]
-    mins = vertices_2d.min(axis=0)
-    maxs = vertices_2d.max(axis=0)
-    return float(maxs[0] - mins[0]), float(maxs[1] - mins[1])
-
-
-async def _add_stl_size_fields(result: dict[str, Any], stl_path: Path) -> None:
-    try:
-        source_width_mm, source_height_mm = await _run(_measure_stl_xy_mm, stl_path)
-    except Exception:
-        return
-    result["source_width_mm"] = source_width_mm
-    result["source_height_mm"] = source_height_mm
 
 STATIC_DIR = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -411,6 +317,24 @@ OPENAI_INFLIGHT = Gauge(
 )
 
 
+_HTTP_METHODS = {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
+
+
+def _metric_labels(request: Request) -> tuple[str, str]:
+    """Method and path labels drawn from a fixed set.
+
+    Prometheus keeps every label combination it has ever seen, so labelling by
+    raw path lets scanners probing random URLs grow the process without end
+    (about 40 MB per 10,000 of them).
+    """
+    path = request.url.path
+    if path.startswith("/static/"):
+        path = "/static"
+    elif path not in _ROUTE_PATHS:
+        path = "other"
+    return (request.method if request.method in _HTTP_METHODS else "other"), path
+
+
 @app.middleware("http")
 async def _metrics_middleware(request: Request, call_next):
     # Skip metrics endpoint itself to avoid recursion.
@@ -426,8 +350,7 @@ async def _metrics_middleware(request: Request, call_next):
         raise
     finally:
         elapsed = time.perf_counter() - start
-        path = request.url.path
-        method = request.method
+        method, path = _metric_labels(request)
         REQUEST_COUNT.labels(method=method, path=path, status=status_code).inc()
         REQUEST_LATENCY.labels(method=method, path=path, status=status_code).observe(elapsed)
 
@@ -522,6 +445,21 @@ async def _security_headers_middleware(request: Request, call_next):
 async def _value_error_handler(request: Request, exc: ValueError):
     return JSONResponse(status_code=400, content={"detail": str(exc)})
 
+@app.exception_handler(JobRejected)
+async def _job_rejected_handler(request: Request, exc: JobRejected):
+    # A 4xx on purpose: the browser retries 5xx on its own, and sending the
+    # same file again would only hit the same limit.
+    return JSONResponse(status_code=422, content={"detail": str(exc)})
+
+@app.exception_handler(WorkerUnavailable)
+async def _worker_unavailable_handler(request: Request, exc: WorkerUnavailable):
+    _log.error("%s", exc)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The server is busy right now — please try again in a moment."},
+        headers={"Retry-After": "15"},
+    )
+
 @app.exception_handler(Exception)
 async def _unhandled_error_handler(request: Request, exc: Exception):
     """Return the real error message to the client while logging the stack."""
@@ -573,7 +511,6 @@ def robots():
 
 @app.get("/features", include_in_schema=False)
 def features():
-    from cutter_pipeline.image_extractor import REMBG_ENABLED
     return {
         "background_removal": REMBG_ENABLED,
         "image_generation": bool(os.environ.get("OPENAI_API_KEY")),
@@ -595,49 +532,6 @@ def _scratch_dir():
 # A trace is ~3 KB for a typical outline; this leaves room for very detailed
 # ones while keeping a hostile client from posting something enormous.
 MAX_TRACE_BYTES = _env_number("MAX_TRACE_BYTES", 4 * 1024 * 1024)
-
-
-def _topology_fields(traced) -> dict[str, Any]:
-    fields: dict[str, Any] = {
-        "topology": traced.topology,
-        "topology_requested": traced.topology_requested,
-        "topology_detected": traced.topology_detected,
-        "contour_count": traced.contour_count,
-        "cols": traced.cols,
-        "rows": traced.rows,
-    }
-    if traced.grid_hint:
-        fields["grid_hint"] = traced.grid_hint
-    if traced.grid_spec:
-        grid_w, grid_h = grid_size_mm(traced.grid_spec)
-        fields["grid_spec"] = traced.grid_spec
-        fields["grid_width_mm"] = grid_w
-        fields["grid_height_mm"] = grid_h
-    return fields
-
-
-def _trace_response(traced, svg_path: Path) -> dict[str, Any]:
-    """What a trace endpoint returns: the outline itself (posted back to
-    /stl/generate), its SVG preview inline, and the topology summary."""
-    result: dict[str, Any] = {
-        "trace": trace_result_to_dict(traced),
-        "svg": svg_path.read_text(encoding="utf-8") if svg_path.is_file() else "",
-        "extraction_mode": traced.extraction_mode,
-        **_topology_fields(traced),
-    }
-    if traced.extraction_warning:
-        result["warning"] = traced.extraction_warning
-    return result
-
-
-def _log_image_upload(filename: str, content: bytes) -> None:
-    from io import BytesIO
-    try:
-        with _PILImage.open(BytesIO(content)) as img:
-            w, h = img.size
-        _log.info("Image upload — file=%r size=%.1fKB dimensions=%dx%d", filename, len(content) / 1024, w, h)
-    except Exception:
-        _log.info("Image upload — file=%r size=%.1fKB", filename, len(content) / 1024)
 
 
 def _openai_detail(exc: BaseException) -> str:
@@ -731,7 +625,7 @@ class CutterSettings:
         min_component_area_mm2: float = Form(25.0),
     ):
         self.width_mm = width_mm
-        self.kwargs = {
+        self.shape = {
             "wall_mm": wall_mm,
             "total_h_mm": total_h_mm,
             "flange_h_mm": flange_h_mm,
@@ -747,39 +641,8 @@ class CutterSettings:
             "min_component_area_mm2": min_component_area_mm2,
         }
 
-    def target_width_mm(self, traced) -> float:
-        # Grid Builder traces carry exact millimetre geometry — ignore the
-        # generic width so the requested cell sizes are honoured precisely.
-        if traced.grid_spec:
-            return grid_size_mm(traced.grid_spec)[0]
-        return self.width_mm
-
 
 # ── Building and returning a cutter ───────────────────────────────────────────
-
-async def _build_stl(traced, settings: CutterSettings, work: Path, name: str) -> tuple[Path, dict]:
-    stl_path = work / f"{name}.stl"
-    meta = await _run(
-        generate_stl_from_trace,
-        traced,
-        str(stl_path),
-        target_width_mm=settings.target_width_mm(traced),
-        **settings.kwargs,
-    )
-    return stl_path, meta
-
-
-def _cutter_info(traced, meta: dict, extra: dict | None = None) -> dict[str, Any]:
-    info: dict[str, Any] = {"extraction_mode": traced.extraction_mode, **_topology_fields(traced)}
-    for key in ("height_mm", "footprint_w_mm", "footprint_h_mm"):
-        if meta.get(key) is not None:
-            info[key] = meta[key]
-    if traced.extraction_warning:
-        info["warning"] = traced.extraction_warning
-    if extra:
-        info.update(extra)
-    return info
-
 
 def _zip_bytes(files: list[tuple[str, bytes]]) -> bytes:
     buf = io.BytesIO()
@@ -815,6 +678,18 @@ def _cutter_response(
     return Response(content=stl_path.read_bytes(), media_type="model/stl", headers=headers)
 
 
+async def _build_response(
+    name: str, work: Path, traced: dict[str, Any], settings: CutterSettings, fmt: str, extras: list[Path],
+) -> Response:
+    """Build the cutter for a trace job's result and send it back."""
+    stl_path = work / f"{name}.stl"
+    info = await _job("build_cutter", traced["trace"], str(stl_path), settings.width_mm, settings.shape)
+    for key in ("source_width_mm", "source_height_mm"):
+        if key in traced:
+            info[key] = traced[key]
+    return _cutter_response(name, stl_path, info, fmt, extras=extras, trace=traced["trace"])
+
+
 def _safe_format(fmt: str) -> str:
     fmt = (fmt or "stl").strip().lower()
     if fmt not in ("stl", "zip"):
@@ -826,22 +701,19 @@ def _safe_format(fmt: str) -> str:
 # Re-tracing with new settings is the same call again: the browser still holds
 # the source it uploaded, so it simply sends it back.
 
-async def _accept_png(file: UploadFile) -> bytes:
-    if not (file.filename or "").lower().endswith((".png", ".jpg", ".jpeg")):
-        raise HTTPException(status_code=400, detail="Upload a PNG/JPG outline image")
-    content = await _read_upload(file)
-    _verify_image_bytes(content)
-    _log_image_upload(file.filename, content)
-    return content
+_IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
 
 
-async def _accept_stl(file: UploadFile) -> bytes:
+async def _accept_image(file: UploadFile, dest: Path) -> None:
+    if not (file.filename or "").lower().endswith(_IMAGE_SUFFIXES):
+        raise HTTPException(status_code=400, detail="Upload a PNG, JPG or WebP image.")
+    await _save_upload(file, dest)
+
+
+async def _accept_stl(file: UploadFile, dest: Path) -> None:
     if not (file.filename or "").lower().endswith(".stl"):
         raise HTTPException(status_code=400, detail="Upload an STL file")
-    content = await _read_upload(file)
-    await _run(_verify_stl_bytes, content)
-    _log.info("STL upload — file=%r size=%.1fKB", file.filename, len(content) / 1024)
-    return content
+    await _save_upload(file, dest)
 
 
 @app.post("/trace/from-png")
@@ -851,13 +723,10 @@ async def trace_from_png(
     trace: TraceSettings = Depends(),
 ):
     name = _safe_name(name)
-    content = await _accept_png(file)
     with _scratch_dir() as work:
         png_path = work / f"{name}.png"
-        svg_path = work / f"{name}.svg"
-        png_path.write_bytes(content)
-        traced = await _run(trace_png_to_polygon, str(png_path), str(svg_path), **trace.png_kwargs())
-        return _trace_response(traced, svg_path)
+        await _accept_image(file, png_path)
+        return await _job("trace_image", str(png_path), str(work / f"{name}.svg"), trace.png_kwargs())
 
 
 @app.post("/trace/from-stl")
@@ -868,18 +737,13 @@ async def trace_from_stl(
     topology: str = Form("auto"),
 ):
     name = _safe_name(name)
-    content = await _accept_stl(file)
     with _scratch_dir() as work:
         stl_path = work / f"{name}_input.stl"
-        svg_path = work / f"{name}.svg"
-        stl_path.write_bytes(content)
-        traced = await _run(
-            extract_outline_from_stl, str(stl_path), str(svg_path),
-            simplify_epsilon=simplify, topology=topology,
+        await _accept_stl(file, stl_path)
+        return await _job(
+            "trace_model", str(stl_path), str(work / f"{name}.svg"),
+            {"simplify_epsilon": simplify, "topology": topology},
         )
-        result = _trace_response(traced, svg_path)
-        await _add_stl_size_fields(result, stl_path)
-        return result
 
 
 @app.post("/trace/from-grid")
@@ -894,14 +758,8 @@ async def trace_from_grid(
     no image or STL upload required. Cell sizes are exact millimetres,
     measured between wall centerlines. Pass cell_h_mm=0 for square cells."""
     name = _safe_name(name)
-    _log.info("Grid Builder — %dx%d cells of %.1fx%.1f mm", cols, rows, cell_w_mm, cell_h_mm or cell_w_mm)
     with _scratch_dir() as work:
-        svg_path = work / f"{name}.svg"
-        traced = await _run(
-            build_grid_trace, cols, rows, cell_w_mm,
-            cell_h_mm if cell_h_mm > 0 else None, str(svg_path),
-        )
-        return _trace_response(traced, svg_path)
+        return await _job("trace_grid", cols, rows, cell_w_mm, cell_h_mm, str(work / f"{name}.svg"))
 
 
 @app.post("/outline/from-prompt")
@@ -915,13 +773,11 @@ async def outline_from_prompt(
     name = _safe_name(name)
     with _scratch_dir() as work:
         png_path = work / f"{name}.png"
-        svg_path = work / f"{name}.svg"
         await _prompt_to_png(prompt, png_path)
-        traced = await _run(
-            trace_png_to_polygon, str(png_path), str(svg_path),
-            smooth_radius=smooth_radius, topology="single",
+        result = await _job(
+            "trace_image", str(png_path), str(work / f"{name}.svg"),
+            {"smooth_radius": smooth_radius, "topology": "single"},
         )
-        result = _trace_response(traced, svg_path)
         result["png_base64"] = base64.b64encode(png_path.read_bytes()).decode("ascii")
         return result
 
@@ -940,14 +796,10 @@ async def stl_generate(
     raw = await trace.read(MAX_TRACE_BYTES + 1)
     if len(raw) > MAX_TRACE_BYTES:
         raise HTTPException(status_code=413, detail="Trace is too large.")
-    try:
-        payload = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        raise HTTPException(status_code=400, detail="Invalid trace: not JSON.")
-    traced = await _run(trace_result_from_payload, payload)
     with _scratch_dir() as work:
-        stl_path, meta = await _build_stl(traced, settings, work, name)
-        return _cutter_response(name, stl_path, _cutter_info(traced, meta))
+        stl_path = work / f"{name}.stl"
+        info = await _job("build_cutter_from_upload", raw, str(stl_path), settings.width_mm, settings.shape)
+        return _cutter_response(name, stl_path, info)
 
 
 # ── One-shot endpoints for scripts and the API ────────────────────────────────
@@ -964,17 +816,12 @@ async def pipeline_from_png(
 ):
     name = _safe_name(name)
     fmt = _safe_format(format)
-    content = await _accept_png(file)
     with _scratch_dir() as work:
         png_path = work / f"{name}.png"
         svg_path = work / f"{name}.svg"
-        png_path.write_bytes(content)
-        traced = await _run(trace_png_to_polygon, str(png_path), str(svg_path), **trace.png_kwargs())
-        stl_path, meta = await _build_stl(traced, settings, work, name)
-        return _cutter_response(
-            name, stl_path, _cutter_info(traced, meta), fmt,
-            extras=[png_path, svg_path], trace=trace_result_to_dict(traced),
-        )
+        await _accept_image(file, png_path)
+        traced = await _job("trace_image", str(png_path), str(svg_path), trace.png_kwargs())
+        return await _build_response(name, work, traced, settings, fmt, extras=[png_path, svg_path])
 
 
 @app.post("/pipeline/from-stl")
@@ -988,22 +835,15 @@ async def pipeline_from_stl(
 ):
     name = _safe_name(name)
     fmt = _safe_format(format)
-    content = await _accept_stl(file)
     with _scratch_dir() as work:
         input_path = work / f"{name}_input.stl"
         svg_path = work / f"{name}.svg"
-        input_path.write_bytes(content)
-        traced = await _run(
-            extract_outline_from_stl, str(input_path), str(svg_path),
-            simplify_epsilon=simplify, topology=topology,
+        await _accept_stl(file, input_path)
+        traced = await _job(
+            "trace_model", str(input_path), str(svg_path),
+            {"simplify_epsilon": simplify, "topology": topology},
         )
-        stl_path, meta = await _build_stl(traced, settings, work, name)
-        size: dict[str, Any] = {}
-        await _add_stl_size_fields(size, input_path)
-        return _cutter_response(
-            name, stl_path, _cutter_info(traced, meta, size), fmt,
-            extras=[input_path, svg_path], trace=trace_result_to_dict(traced),
-        )
+        return await _build_response(name, work, traced, settings, fmt, extras=[input_path, svg_path])
 
 
 @app.post("/pipeline/from-prompt")
@@ -1020,16 +860,14 @@ async def pipeline_from_prompt(
         png_path = work / f"{name}.png"
         svg_path = work / f"{name}.svg"
         await _prompt_to_png(prompt, png_path)
-        traced = await _run(
-            trace_png_to_polygon, str(png_path), str(svg_path),
-            smooth_radius=smooth_radius, topology="single",
+        traced = await _job(
+            "trace_image", str(png_path), str(svg_path),
+            {"smooth_radius": smooth_radius, "topology": "single"},
         )
         prompt_path = work / "prompt.txt"
         prompt_path.write_text(prompt, encoding="utf-8")
-        stl_path, meta = await _build_stl(traced, settings, work, name)
-        return _cutter_response(
-            name, stl_path, _cutter_info(traced, meta), fmt,
-            extras=[png_path, svg_path, prompt_path], trace=trace_result_to_dict(traced),
+        return await _build_response(
+            name, work, traced, settings, fmt, extras=[png_path, svg_path, prompt_path],
         )
 
 
@@ -1046,15 +884,12 @@ async def pipeline_from_grid(
     """One-shot Grid Builder: grid spec straight to STL."""
     name = _safe_name(name)
     fmt = _safe_format(format)
-    _log.info("Grid Builder (pipeline) — %dx%d cells of %.1fx%.1f mm", cols, rows, cell_w_mm, cell_h_mm or cell_w_mm)
     with _scratch_dir() as work:
         svg_path = work / f"{name}.svg"
-        traced = await _run(
-            build_grid_trace, cols, rows, cell_w_mm,
-            cell_h_mm if cell_h_mm > 0 else None, str(svg_path),
-        )
-        stl_path, meta = await _build_stl(traced, settings, work, name)
-        return _cutter_response(
-            name, stl_path, _cutter_info(traced, meta), fmt,
-            extras=[svg_path], trace=trace_result_to_dict(traced),
-        )
+        traced = await _job("trace_grid", cols, rows, cell_w_mm, cell_h_mm, str(svg_path))
+        return await _build_response(name, work, traced, settings, fmt, extras=[svg_path])
+
+
+# Everything the app serves, for the metrics labels. Defined last so that every
+# route above is included.
+_ROUTE_PATHS = frozenset(getattr(route, "path", "") for route in app.routes)

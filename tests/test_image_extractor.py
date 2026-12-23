@@ -56,6 +56,18 @@ def test_classify_dashed_outline():
     assert ie.classify_image(_dashed_outline()) == "dashed"
 
 
+def test_two_big_bars_are_not_dashes():
+    """A phone screenshot: black bars above and below, plus a few small marks.
+    Neither bar is half of the total, which used to pass for a dashed line."""
+    img = Image.new("L", (300, 640), 255)
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, 0, 300, 180], fill=0)
+    d.rectangle([0, 460, 300, 640], fill=0)
+    for x in range(20, 280, 25):
+        d.rectangle([x, 300, x + 8, 308], fill=0)
+    assert ie.classify_image(img) == "binary"
+
+
 def test_classify_uniform_background():
     assert ie.classify_image(_uniform_bg()) == "simple_bg"
 

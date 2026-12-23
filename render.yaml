@@ -22,6 +22,7 @@ services:
       # background all still work; it is also not installed on this tier.
       - key: REMBG_ENABLED
         value: "false"
-      # 512 MB is tight — run one heavy trace/mesh job at a time.
+      # 512 MB is tight — run one heavy trace/mesh job at a time. Each job is
+      # also capped (JOB_MEMORY_MB, default 360) so it cannot use the lot.
       - key: HEAVY_CONCURRENCY
         value: "1"

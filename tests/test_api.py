@@ -114,6 +114,18 @@ def test_features_endpoint_reports_disabled_when_unset(client, monkeypatch):
     assert body["image_generation"] is False
 
 
+def test_metrics_do_not_grow_with_every_unknown_url(client):
+    """One label set per probed URL is a leak: scanners try thousands."""
+    for i in range(20):
+        client.get(f"/wp-content/plugins/{i}.php")
+        client.request(f"X{i}", "/healthz")
+    text = client.get("/metrics").text
+    assert "wp-content" not in text
+    assert 'path="other"' in text
+    assert 'path="/healthz"' in text
+    assert 'method="X1"' not in text
+
+
 def test_metrics_endpoint_exposes_prometheus_format(client):
     client.get("/healthz")  # ensure at least one observation
     r = client.get("/metrics")
@@ -179,14 +191,13 @@ def test_trace_rejects_oversized_upload(client, monkeypatch):
     assert r.status_code == 413
 
 
-def test_trace_rejects_decompression_bomb(client, monkeypatch):
-    # Build a small valid PNG but lie about its declared size: easier to just
-    # set the PIL MAX_IMAGE_PIXELS very low and feed a normal image.
-    monkeypatch.setattr(client.app_module._PILImage, "MAX_IMAGE_PIXELS", 16)
-    png = _make_outline_png((64, 64))
+def test_trace_rejects_decompression_bomb(client):
+    # 64 MP of nothing: 8 KB to upload, hundreds of megabytes to decode.
+    buf = io.BytesIO()
+    Image.new("1", (8000, 8000), 1).save(buf, format="PNG")
     r = client.post(
         "/trace/from-png",
-        files={"file": ("a.png", png, "image/png")},
+        files={"file": ("a.png", buf.getvalue(), "image/png")},
     )
     assert r.status_code == 400
     assert "too many pixels" in r.json()["detail"]

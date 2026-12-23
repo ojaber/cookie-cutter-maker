@@ -565,14 +565,14 @@
           </div>
 
           <section id="panePng" role="tabpanel" aria-label="Image upload">
-            <div class="dropzone" id="dropPng" tabindex="0" role="button" aria-label="Upload an image — PNG or JPG">
+            <div class="dropzone" id="dropPng" tabindex="0" role="button" aria-label="Upload an image — PNG, JPG or WebP">
               <div class="dz-icon" aria-hidden="true">
                 <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.5-3.5a2 2 0 0 0-2.8 0L6 20"/></svg>
               </div>
               <div class="dz-title">Drop an image here, or <b>browse</b></div>
-              <div class="dz-sub" id="dzPngSub">PNG or JPG — outlines, logos and photos all work</div>
+              <div class="dz-sub" id="dzPngSub">PNG, JPG or WebP — outlines, logos and photos all work</div>
               <div class="dz-file" id="dzPngFile"></div>
-              <input class="visually-hidden" id="file" type="file" accept=".png,.jpg,.jpeg" aria-hidden="true" tabindex="-1" />
+              <input class="visually-hidden" id="file" type="file" accept=".png,.jpg,.jpeg,.webp" aria-hidden="true" tabindex="-1" />
             </div>
             <div class="example-row">
               <span>No image handy?</span>
@@ -1005,7 +1005,7 @@ fetch('/features').then((r) => r.json()).then((f) => {
     $('promptNote').textContent = '';
   }
   if (!f.background_removal) {
-    $('dzPngSub').textContent = 'PNG or JPG — simple outlines and logos work best on this server';
+    $('dzPngSub').textContent = 'PNG, JPG or WebP — simple outlines and logos work best on this server';
     $('photoHint').textContent = 'Photo background removal is switched off on this server — plain backgrounds still work.';
   }
 }).catch(() => {});
@@ -1602,17 +1602,48 @@ async function postFormOnce(url, formData, timeoutMs, as) {
   }
 }
 
+// Wait until the server answers its health check; false if it never does.
+async function waitForServer(maxMs = 90000) {
+  const deadline = Date.now() + maxMs;
+  while (Date.now() < deadline) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const r = await fetch('/healthz', { cache: 'no-store', signal: controller.signal });
+      if (r.ok && (await r.text()).trim() === 'OK') return true;
+    } catch (e) { /* still starting */ } finally {
+      clearTimeout(timer);
+    }
+    await sleep(2500);
+  }
+  return false;
+}
+
 // Free instances sleep when idle and take up to a minute to wake, so retry the
-// transient failures that happen while that is in progress.
+// transient failures that happen while that is in progress. The wait is spent
+// on the health check and not on re-sending the job: if this very file is what
+// brought the server down, posting it over and over keeps it down for everyone.
 async function postForm(url, formData, { timeoutMs = 180000, onWaking, as = 'json' } = {}) {
-  const delays = [1500, 4000, 8000];
-  for (let attempt = 0; ; attempt++) {
+  const busyDelays = [1500, 4000, 8000];
+  const maxResends = 2;
+  let busy = 0, resends = 0;
+  // What a restarting host answers with ("Bad Gateway") is no use to anyone.
+  const gaveUp = (e) => (e.busy ? e
+    : new Error('The server stopped answering while working on this. Wait a minute and try again. If it keeps happening, try a simpler or smaller file.'));
+  for (;;) {
     try {
       return await postFormOnce(url, formData, timeoutMs, as);
     } catch (e) {
-      if (!e.transient || attempt >= delays.length) throw e;
-      if (attempt === 0 && onWaking) onWaking(e);
-      await sleep(delays[attempt]);
+      if (!e.transient || navigator.onLine === false) throw e;
+      if (e.busy ? busy >= busyDelays.length : resends >= maxResends) throw gaveUp(e);
+      if (busy + resends === 0 && onWaking) onWaking(e);
+      if (e.busy) {
+        await sleep(busyDelays[busy++]);
+      } else {
+        resends++;
+        await sleep(1500);
+        if (!(await waitForServer())) throw gaveUp(e);
+      }
     }
   }
 }
@@ -1673,6 +1704,48 @@ function base64ToFile(b64, filename, type) {
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return new File([bytes], filename, { type });
+}
+
+// The server traces at about 2 megapixels, so anything beyond this is upload
+// time and server memory spent on detail that gets thrown away.
+const UPLOAD_MAX_SIDE = 2400;
+const UPLOAD_AS_IS_BYTES = 4 * 1024 * 1024;
+
+// Get a picture ready to upload. Ordinary PNGs and JPGs go up untouched. Large
+// ones are shrunk first, and other formats the browser can open (WebP, HEIC on
+// Apple devices, GIF, SVG) are converted, so they just work.
+async function prepareImage(file) {
+  const isJpeg = file.type ? file.type === 'image/jpeg' : /\.jpe?g$/i.test(file.name);
+  const isPng = file.type ? file.type === 'image/png' : /\.png$/i.test(file.name);
+  const accepted = isJpeg || isPng;
+  if (accepted && file.size <= UPLOAD_AS_IS_BYTES) return file;
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const w = img.naturalWidth, h = img.naturalHeight;
+    if (!w || !h) throw new Error('no size');
+    const scale = Math.min(1, UPLOAD_MAX_SIDE / Math.max(w, h));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';   // transparent areas are background, not black
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const photo = isJpeg || /hei[cf]/i.test(file.type || file.name);
+    const type = photo ? 'image/jpeg' : 'image/png';
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, 0.92));
+    if (!blob) throw new Error('no canvas');
+    const base = file.name.replace(/\.[^.]*$/, '') || 'image';
+    return new File([blob], base + (photo ? '.jpg' : '.png'), { type });
+  } catch (e) {
+    if (accepted) return file;   // the server may still manage it
+    throw new Error('That file could not be opened as a picture. Try a PNG or JPG, or take a screenshot of it.');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 // Trace a source with the current step-2 settings. Used for the first trace
@@ -1783,6 +1856,7 @@ async function runStep1(source = null) {
   try {
     if (source.kind === 'png') showLocalImagePreview(source.file);
     setPreviewPlaceholder('svgPreview', 'Tracing…');
+    if (source.kind === 'png') source = { ...source, file: await prepareImage(source.file) };
     const entry = await traceSource(source, 'alert1');
     setCurrent(entry);
     showAlert('alert1', 'ok', entry.message);

@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import numpy as np
+
 from cutter_pipeline.lattice_cutter import lattice_height_mm, lattice_to_cookie_cutter_stl
 from cutter_pipeline.stl_cutter import polygon_to_cookie_cutter_stl
 from cutter_pipeline.trace_outline import TraceResult
+
+# Binary STL, which is what the cutters are exported as: a header and triangle
+# count, then one of these per triangle.
+_STL_HEADER_BYTES = 84
+_STL_TRIANGLE = np.dtype([("normal", "<f4", 3), ("vertices", "<f4", (3, 3)), ("attributes", "<u2")])
 
 
 def _footprint_mm(stl_path: str) -> dict:
@@ -17,14 +24,13 @@ def _footprint_mm(stl_path: str) -> dict:
     between wall centrelines but prints 95 mm wide with the default rim.
     """
     try:
-        import trimesh
-
-        mesh = trimesh.load(stl_path, force="mesh")
-        v = mesh.vertices
-        return {
-            "footprint_w_mm": float(v[:, 0].max() - v[:, 0].min()),
-            "footprint_h_mm": float(v[:, 1].max() - v[:, 1].min()),
-        }
+        # Read the vertices straight out of the file. Loading it back as a mesh
+        # rebuilds the whole thing, which added 90 MB to the peak of a large
+        # grid.
+        triangles = np.memmap(stl_path, dtype=_STL_TRIANGLE, mode="r", offset=_STL_HEADER_BYTES)
+        xy = triangles["vertices"][..., :2]
+        width, height = (xy.max(axis=(0, 1)) - xy.min(axis=(0, 1))).tolist()
+        return {"footprint_w_mm": width, "footprint_h_mm": height}
     except Exception:
         # Purely informational — never fail a generation over it.
         return {}
