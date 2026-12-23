@@ -42,12 +42,12 @@ length of the request that uses them, and your browser holds the results.
 ![The Make it 3D step: size sliders on the left, a 3D preview of the cutter on the right](docs/images/app.png)
 
 Three steps: pick a shape, check its outline, then set the size and make the
-cutter. Width, height and wall thickness are in view. The cutting edge, rim and
+cutter. Cookie width, height and wall thickness are in view. The cutting edge, rim and
 corner settings are under "More settings". Controls that do nothing for the
 shape at hand are hidden.
 
-The result shows the measured size of the finished part, which is a few
-millimetres larger than the outline because of the rim. There is a light and a
+The width is the cookie's. The result shows the measured size of the finished
+cutter, which is a few millimetres larger because of the wall and rim. There is a light and a
 dark theme. On a touch screen, tap the 3D preview to turn the model with a
 finger, and tap Done to go back to scrolling.
 
@@ -80,8 +80,8 @@ clipboard.
 
 Upload an STL and it is viewed from directly above and traced into a 2D
 outline, which then goes through the same path as a picture. The cookie matches
-that view. A finished cutter standing on its rim is recognised, and gives the
-same cookie as the original.
+that view. A finished cutter is recognised and measured at its cutting edge, so
+it gives the same cookie as the original.
 
 ### A grid
 
@@ -217,18 +217,17 @@ Fly.io, Railway, a small VPS. Use the full `requirements.txt` and the
 
 ## How the cutter is shaped
 
-The inner face is a constant profile the whole height of the cutter, so the cut
-follows your traced outline exactly however thick you make the wall or however
-wide the grip rim. All the shaping happens on the outside: the rim steps
-outward at the base, and the wall tapers inward to a thin edge at the cutting
-end.
+The wall stands around your outline and its inner face is straight the whole
+way up, so the cookie is the outline at the width you asked for, however thick
+the wall or wide the rim. All the shaping happens on the outside: the rim steps
+outward at the base, and the wall tapers to a thin edge at the cutting end.
 
 That puts the widest, flattest surface at `z=0`, so it prints rim-down on the
 bed with no supports and the cutting edge pointing up.
 
-Sharp corners are rounded by a configurable amount before the walls are built,
-because an unmodified sharp corner pinches the wall down to a point too thin to
-print.
+Tight inner corners are rounded by a configurable amount before the wall is
+built, because the wall has to reach into them and would end in a sliver too
+thin to print.
 
 Pixel stairs are taken out of the traced line before it becomes a wall, so
 curves come out as curves. The simplified outline stays within about 0.02 mm of

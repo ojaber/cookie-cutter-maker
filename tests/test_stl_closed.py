@@ -71,7 +71,7 @@ def test_single_shape_cutter_has_no_holes(shape, tmp_path):
 
     assert _open_edge_count(mesh) == 0, (
         f"{shape}: the exported mesh has boundary edges, so there is a hole in "
-        "it. The body is probably reaching _union_solids open again, which "
+        "it. A part probably reaches the boolean open, which "
         "makes the boolean fail and fall back to concatenating loose shells."
     )
     assert _horizontal_faces_at_top(stl) > 0, (

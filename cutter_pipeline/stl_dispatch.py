@@ -21,8 +21,8 @@ def _footprint_mm(stl_path: str) -> dict:
     """Measured XY extents of the mesh that was just written.
 
     This is what actually gets printed, and it is wider than the requested
-    width: the grip rim extends outward past the outline (and the wall itself
-    straddles the outline by half its thickness). Reporting the requested
+    width: the wall and the grip rim stand outside the outline (a grid's walls
+    straddle its lines by half their thickness). Reporting the requested
     width alone understates the part — a 3x4 grid of 30 mm cells is 90 mm
     between wall centrelines but prints 95 mm wide with the default rim.
     """

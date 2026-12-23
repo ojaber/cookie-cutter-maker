@@ -94,22 +94,27 @@ def trace_image(image_path: str, svg_path: str, settings: dict[str, Any]) -> dic
     return _trace_response(trace_png_to_polygon(image_path, svg_path, **settings), svg_path)
 
 
-def _stl_size_mm(stl_path: str) -> dict[str, float]:
+def _stl_size_mm(stl_path: str) -> tuple[float, float]:
     mesh = trimesh.load(stl_path, force="mesh")
-    width, height = (mesh.vertices[:, :2].max(axis=0) - mesh.vertices[:, :2].min(axis=0)).tolist()
-    return {"source_width_mm": width, "source_height_mm": height}
+    return tuple((mesh.vertices[:, :2].max(axis=0) - mesh.vertices[:, :2].min(axis=0)).tolist())
 
 
 def trace_model(stl_path: str, svg_path: str, settings: dict[str, Any]) -> dict[str, Any]:
     logger.info("STL upload — %.1fKB", os.path.getsize(stl_path) / 1024)
     try:
-        size = _stl_size_mm(stl_path)
+        width, height = _stl_size_mm(stl_path)
     except MemoryError:
         raise
     except Exception:
         raise ValueError("That file is not a valid STL.") from None
     traced = extract_outline_from_stl(stl_path, svg_path, **settings)
-    return {**_trace_response(traced, svg_path), **size}
+    if traced.polygon is not None:
+        # The traced part can be smaller than the model, like the cookie inside
+        # a cutter. A trace is held with the model's longer side as 1.
+        longest = max(width, height)
+        x0, y0, x1, y1 = traced.polygon.bounds
+        width, height = (x1 - x0) * longest, (y1 - y0) * longest
+    return {**_trace_response(traced, svg_path), "source_width_mm": width, "source_height_mm": height}
 
 
 def trace_grid(cols: int, rows: int, cell_w_mm: float, cell_h_mm: float, svg_path: str) -> dict[str, Any]:

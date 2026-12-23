@@ -744,7 +744,7 @@
         <div class="step-main">
           <div class="field">
             <div class="field-head">
-              <label for="width"><span id="widthLabel">Width</span></label>
+              <label for="width"><span id="widthLabel">Cookie width</span></label>
               <span class="spacer"></span>
               <output class="val" id="widthVal" for="width">95</output>
               <span class="unit">mm</span>
@@ -1104,7 +1104,7 @@ function setPreviewPlaceholder(paneId, text) {
 function setLatticeUi(isLattice, cols, rows, heightMm) {
   for (const id of ['shapeHead', 'tipSmoothGroup', 'keepHolesGroup']) $(id).hidden = isLattice;
   $('flangeAllLinesGroup').hidden = !isLattice;
-  $('widthLabel').textContent = isLattice ? 'Grid width' : 'Width';
+  $('widthLabel').textContent = isLattice ? 'Grid width' : 'Cookie width';
   const note = $('gridHeightNote');
   note.hidden = !(isLattice && heightMm);
   note.textContent = note.hidden ? '' : `${heightMm.toFixed(1)} mm long`;

@@ -86,16 +86,25 @@ def test_the_example_cutter_is_smooth_and_clean(tmp_path):
     generate_stl_from_trace(traced, str(tmp_path / "d.stl"), **UI)
     mesh = trimesh.load(tmp_path / "d.stl")
     assert mesh.is_watertight and mesh.body_count == 1
+    rings = {}
     for z in (1.0, 3.7, 9.0, 14.0, 14.99):   # rim, brace, wall, slope, edge
-        rings = mesh.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1]).discrete
-        assert len(rings) == 2, z   # the outside and the inside, and no slivers
-        for ring in rings:
-            assert _zigzags(np.asarray(ring)[:, :2]) < 0.02, z
+        found = mesh.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1]).discrete
+        assert len(found) == 2, z   # the outside and the inside, and no slivers
+        rings[z] = sorted((np.asarray(ring)[:, :2] for ring in found), key=lambda r: -Polygon(r).area)
+    for z in (1.0, 9.0, 14.99):
+        for ring in rings[z]:
+            assert _zigzags(ring) < 0.02, z
+    # The brace and the cutting edge slope evenly out from the wall and into it.
+    wall = Polygon(rings[9.0][0])
+    for z, offset in ((3.7, 0.3), (14.0, -0.475)):
+        want = wall.buffer(offset, join_style=1).exterior
+        off = [want.distance(Point(p)) for p in rings[z][0]]
+        assert np.quantile(off, 0.95) < 0.03 and max(off) < 0.2, z   # mm
 
 
 @pytest.mark.parametrize("neck_mm", [6.0, 2.0, 1.2])
 def test_a_narrow_neck_can_be_built(tmp_path, neck_mm):
-    """The inside of the cutter falls into two parts here, which used to stop it."""
+    """The wall used to stand inside the shape, and a neck left no room for it."""
     shape = Point(-30, 0).buffer(17).union(Point(30, 0).buffer(17)).union(box(-30, -neck_mm / 2, 30, neck_mm / 2))
     polygon_to_cookie_cutter_stl(shape, str(tmp_path / "n.stl"), **UI)
     mesh = trimesh.load(tmp_path / "n.stl")
@@ -104,14 +113,14 @@ def test_a_narrow_neck_can_be_built(tmp_path, neck_mm):
 
 
 def test_a_thin_tail_reaches_the_cutting_edge(tmp_path):
-    """The edge is drawn in from the outline. Where the shape is too thin for
-    that it used to be left off, so the cookie lost its tail."""
+    """The cutting edge used to be left off where the shape was thin, so the
+    cookie lost its tail."""
     shape = Point(0, 0).buffer(30).union(box(0, -0.8, 60, 0.8))
     polygon_to_cookie_cutter_stl(shape, str(tmp_path / "t.stl"), **{**UI, "target_width_mm": 90.0})
     mesh = trimesh.load(tmp_path / "t.stl")
     assert mesh.is_watertight
-    at_edge = np.vstack(mesh.section(plane_origin=[0, 0, 14.99], plane_normal=[0, 0, 1]).discrete)
-    assert np.ptp(at_edge[:, 0]) > 87
+    at_edge = mesh.section(plane_origin=[0, 0, 14.99], plane_normal=[0, 0, 1]).discrete
+    assert min(np.ptp(ring[:, 0]) for ring in at_edge) == pytest.approx(90.0, abs=0.05)
 
 
 @pytest.mark.parametrize("offset", [-0.95, 0.95])

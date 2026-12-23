@@ -13,6 +13,8 @@ from cutter_pipeline.tapered_solid import polygons, tapered_solid
 MIN_BEVEL_TOP_WALL_MM = 0.45
 # How far the brace on the rim runs on into the wall, so the two become one.
 _OVERLAP_MM = 0.2
+# The narrowest space outside the cookie worth keeping open.
+_MIN_POCKET_MM = 2.0
 
 
 def _combine(solids: list[trimesh.Trimesh], cuts: Sequence[trimesh.Trimesh] = ()) -> trimesh.Trimesh:
@@ -39,6 +41,25 @@ def _round_corners(poly, r: float):
     return opened
 
 
+def _fill_tight_corners(shape: Polygon, r: float) -> Polygon:
+    """Round the inner corners of ``shape`` by radius ``r``. The wall has to
+    reach into them, and it would end in a sliver."""
+    if r <= 0:
+        return shape
+    filled = shape.buffer(r, join_style=1).buffer(-r, join_style=1)
+    if not any(g.interiors for g in polygons(filled)):
+        return filled
+    # That also shut a gap leading to a space, like the mouth of a C, and the
+    # space would be lost. Leave those gaps as they are.
+    closed = max(polygons(filled), key=lambda g: g.area)
+    shut = [
+        g for g in polygons(filled.difference(shape))
+        if g.distance(closed.exterior) < 1e-6 and any(g.distance(ring) < 1e-6 for ring in closed.interiors)
+    ]
+    opened = filled.difference(shapely.union_all(shut)).buffer(0)
+    return shape if any(g.interiors for g in polygons(opened)) else opened
+
+
 def _brace(wall: Polygon, z: float, height: float, out: float, wall_mm: float) -> trimesh.Trimesh | None:
     """The slope that joins the wall to the rim: ``out`` wide on top of the rim
     and down to nothing ``height`` further up the wall."""
@@ -51,18 +72,28 @@ def _brace(wall: Polygon, z: float, height: float, out: float, wall_mm: float) -
     return tapered_solid(wall.buffer(out, join_style=1), tip, z, z, z + height * (1 + inside / out))
 
 
-def _edge_outline(wall: Polygon, inset: float) -> Polygon | None:
-    """The outside of the cutting edge: ``wall`` drawn in by ``inset``.
+def _pocket_cuts(
+    wall: Polygon, rim: Polygon, slope: float, rim_h: float, straight_h: float, total_h: float
+) -> list[trimesh.Trimesh]:
+    """What to take out where the wall runs all the way round a space outside
+    the cookie, like the middle of a C with a narrow mouth.
 
-    Where the shape is too narrow for that, like the tip of a tail, it keeps
-    its full width. Drawing it in would lose that part of the cookie.
+    The space gets the same sloped edge as the rest of the wall, and stays open
+    through the rim where there is room. A sliver is left solid.
     """
-    drawn_in = wall.buffer(-inset, join_style=1)
-    lost = wall.difference(drawn_in.buffer(inset * 1.05, join_style=1)).buffer(-0.02).buffer(0.02)
-    narrow = [g for g in polygons(lost) if g.length > 4 * inset]
-    keep = [g.buffer(2 * inset, join_style=1).intersection(wall) for g in narrow]
-    parts = polygons(shapely.union_all([drawn_in, *keep]))
-    return parts[0] if len(parts) == 1 else None
+    cuts = []
+    for ring in wall.interiors:
+        for space in polygons(Polygon(ring).buffer(0)):
+            if space.buffer(-_MIN_POCKET_MM / 2).is_empty:
+                continue
+            past = 0.1 * (total_h - straight_h)   # runs on for a clean cut
+            wider = space.buffer(1.1 * slope, join_style=1) if slope > 0 and past > 0 else None
+            top = total_h + (past if wider is not None else 1.0)
+            cuts.append(tapered_solid(space, wider, rim_h, straight_h if wider is not None else top, top))
+    if rim_h > 0:
+        for ring in rim.interiors:
+            cuts += [tapered_solid(g, None, -1.0, rim_h + _OVERLAP_MM, rim_h) for g in polygons(Polygon(ring).buffer(0))]
+    return cuts
 
 
 def polygon_to_cookie_cutter_stl(
@@ -85,7 +116,11 @@ def polygon_to_cookie_cutter_stl(
     tip_smooth_mm: float = 0.6,
 ) -> HoleReport:
     """Write the cutter to ``out_path``. Returns how many of the outline's
-    holes it cuts, which is none when ``drop_holes`` is set."""
+    holes it cuts, which is none when ``drop_holes`` is set.
+
+    The cookie is ``polygon``, ``target_width_mm`` wide. The wall stands around
+    it, so its thickness takes nothing away from the cookie.
+    """
     # Normalise orientation so exterior is CCW (helps keep triangle winding consistent)
     poly = orient(polygon.buffer(0), sign=1.0)
     if poly.is_empty:
@@ -102,39 +137,19 @@ def polygon_to_cookie_cutter_stl(
 
     def to_mm(ring) -> Polygon:
         shape = Polygon([(x * scale, y * scale) for x, y in ring.coords]).buffer(0)
-        if cleanup_mm > 0:
-            shape = shape.buffer(cleanup_mm, join_style=1, cap_style=2).buffer(
-                -cleanup_mm, join_style=1, cap_style=2
-            )
-        if tip_smooth_mm > 0:
-            # Smooth high-curvature tips so the inner offset doesn't collapse to nothing
-            shape = shape.buffer(tip_smooth_mm, join_style=1, cap_style=1).buffer(
-                -tip_smooth_mm, join_style=1, cap_style=1
-            )
-        return shape
+        return _fill_tight_corners(shape, max(cleanup_mm, tip_smooth_mm))
 
-    scaled = to_mm(poly.exterior)
-    if scaled.geom_type == "MultiPolygon":
-        scaled = max(scaled.geoms, key=lambda g: g.area)
-
-    # Ensure inner offset doesn't collapse; grow outline if needed to preserve minimum wall.
-    grow = 0.0
-    for _ in range(10):
-        inner = scaled.buffer(-(wall_mm), join_style=1, cap_style=2).buffer(0)
-        if not inner.is_empty and inner.area > 0:
-            break
-        grow += 0.5
-        scaled = scaled.buffer(0.5, join_style=1, cap_style=2).buffer(0)
-    else:
-        raise ValueError("Too narrow at this size. Try a wider cutter or a thinner wall.")
+    cookie = max(polygons(to_mm(poly.exterior)), key=lambda g: g.area, default=None)
+    if cookie is None:
+        raise ValueError("Invalid polygon bounds")
+    cookie = Polygon(cookie.exterior)
+    wall = cookie.buffer(wall_mm, join_style=1)
 
     # Offset the flange with mitre joins (sharp corners by default), then round
     # the outer corners only by the explicit corner-radius slider. This matches
     # the grid cutter's behavior so both are controlled solely by the slider.
-    outer_flange = _round_corners(
-        scaled.buffer(flange_out_mm, join_style=2, mitre_limit=2.0).buffer(0),
-        flange_corner_radius_mm,
-    )
+    rim = wall.buffer(flange_out_mm, join_style=2, mitre_limit=2.0).buffer(0)
+    outer_flange = _round_corners(Polygon(rim.exterior), flange_corner_radius_mm)
 
     # If user supplied cutting-edge controls, they override the built-in bevel defaults.
     if bottom_wall_mm is not None and cutting_wall_h_mm is not None:
@@ -145,27 +160,29 @@ def polygon_to_cookie_cutter_stl(
     # Keep cutter tips from becoming unprintably thin/brittle.
     target_top_wall = min(max(bevel_top_wall_mm, MIN_BEVEL_TOP_WALL_MM), wall_mm)
 
-    edge = None
-    if bevel_h_mm > 0 and target_top_wall < wall_mm:
-        edge = _edge_outline(scaled, wall_mm - target_top_wall)
-    straight_h = total_h_mm if edge is None else total_h_mm - bevel_h_mm
-    solids = [tapered_solid(scaled, edge, 0.0, straight_h, total_h_mm)]
-    if flange_out_mm > 0 and flange_h_mm > 0:
+    # The side facing the cookie is one straight cut from top to bottom. All
+    # the shaping happens on the outside.
+    slope = wall_mm - target_top_wall if bevel_h_mm > 0 else 0.0
+    straight_h = total_h_mm - bevel_h_mm if slope > 0 else total_h_mm
+    outside = Polygon(wall.exterior)
+    edge = outside.buffer(-slope, join_style=1) if slope > 0 else None
+    solids = [tapered_solid(outside, edge, 0.0, straight_h, total_h_mm)]
+    has_rim = flange_out_mm > 0 and flange_h_mm > 0
+    if has_rim:
         solids.append(tapered_solid(outer_flange, None, 0.0, flange_h_mm, flange_h_mm))
         brace_h = min(flange_chamfer_mm, total_h_mm - flange_h_mm)
-        solids.append(_brace(scaled, flange_h_mm, brace_h, min(flange_chamfer_mm, flange_out_mm), wall_mm))
+        solids.append(_brace(outside, flange_h_mm, brace_h, min(flange_chamfer_mm, flange_out_mm), wall_mm))
 
-    # The cookie side is one straight cut from top to bottom.
-    openings = [g for g in polygons(inner) if g.area > 0.5] or polygons(inner)
-    cuts = [tapered_solid(g, None, -1.0, total_h_mm + 1.0, total_h_mm + 1.0) for g in openings]
+    cuts = _pocket_cuts(wall, rim, slope, flange_h_mm if has_rim else -1.0, straight_h, total_h_mm)
+    cuts.append(tapered_solid(cookie, None, -1.0, total_h_mm + 1.0, total_h_mm + 1.0))
     mesh = _combine([m for m in solids if m is not None], cuts)
 
     wanted = [] if drop_holes else [h for h in map(to_mm, poly.interiors) if h.geom_type == "Polygon"]
-    holes = usable_holes(wanted, inner, wall_mm)
+    holes = usable_holes(wanted, cookie, wall_mm)
     if holes:
         extra = hole_solids(
             holes,
-            scaled.buffer(-wall_mm / 2),
+            cookie.buffer(wall_mm / 2),
             wall_mm=wall_mm,
             tip_mm=target_top_wall,
             total_h_mm=total_h_mm,

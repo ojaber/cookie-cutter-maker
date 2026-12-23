@@ -3,27 +3,17 @@ from pathlib import Path
 import numpy as np
 import pytest
 import trimesh
-from shapely.geometry import box
+from shapely.geometry import Polygon, box
 
 from cutter_pipeline.stl_cutter import polygon_to_cookie_cutter_stl
 
 
 def _min_top_wall_mm(mesh: trimesh.Trimesh) -> float:
-    zmax = mesh.vertices[:, 2].max()
-    top_xy = mesh.vertices[np.isclose(mesh.vertices[:, 2], zmax)][:, :2]
-    if len(top_xy) < 4:
-        return 0.0
-    center = top_xy.mean(axis=0)
-    radii = np.linalg.norm(top_xy - center, axis=1)
-    order = np.argsort(radii)
-    split = len(top_xy) // 2
-    inner = top_xy[order[:split]]
-    outer = top_xy[order[split:]]
-    if len(inner) == 0 or len(outer) == 0:
-        return 0.0
-    d2 = ((outer[:, None, :] - inner[None, :, :]) ** 2).sum(axis=2)
-    nearest = np.sqrt(d2.min(axis=1))
-    return float(nearest.min())
+    """The thinnest place of the wall right at the cutting edge."""
+    top = mesh.bounds[1][2] - 0.001
+    rings = mesh.section(plane_origin=[0, 0, top], plane_normal=[0, 0, 1]).discrete
+    inner, outer = sorted((Polygon(ring[:, :2]) for ring in rings), key=lambda p: p.area)
+    return outer.exterior.distance(inner.exterior)
 
 
 def test_polygon_to_cookie_cutter_stl(tmp_path: Path) -> None:
@@ -48,8 +38,7 @@ def test_polygon_to_cookie_cutter_stl(tmp_path: Path) -> None:
     mesh = trimesh.load(out_path, force="mesh")
 
     assert mesh.vertices.shape[0] > 0
-    # X extent should at least match target width (flange grows it further).
-    assert mesh.extents[0] >= 80.0
+    assert mesh.extents[0] == pytest.approx(80.0 + 2 * (1.2 + 5.0), abs=0.05)   # cookie, wall and rim
 
 
 def test_taper_reduces_top_wall_thickness(tmp_path: Path) -> None:
@@ -73,12 +62,12 @@ def test_taper_reduces_top_wall_thickness(tmp_path: Path) -> None:
     )
 
     mesh = trimesh.load(out_path, force="mesh")
-    # The wall is 1.0 mm up to 18 mm, then slopes evenly to 0.5 mm at the top,
-    # all of it on the outside.
-    for z, outer, inner in ((17.9, 60.0, 58.0), (18.5, 59.75, 58.0), (19.0, 59.5, 58.0), (19.99, 59.0, 58.0)):
+    # The cookie is 60 mm all the way up. Around it the wall is 1.0 mm up to
+    # 18 mm, then slopes evenly to 0.5 mm at the top.
+    for z, outer in ((17.9, 62.0), (18.5, 61.75), (19.0, 61.5), (19.99, 61.0)):
         outline = mesh.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1])
         widths = sorted(np.ptp(np.asarray(ring)[:, 0]) for ring in outline.discrete)
-        assert widths == pytest.approx([inner, outer], abs=0.02), z
+        assert widths == pytest.approx([60.0, outer], abs=0.02), z
 
 
 def test_taper_top_wall_has_minimum_guard(tmp_path: Path) -> None:
