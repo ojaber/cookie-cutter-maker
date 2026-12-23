@@ -20,6 +20,7 @@ from cutter_pipeline.trace_outline import (
     TopologyParam,
     TraceResult,
     _write_lattice_svg,
+    count_separate,
     separate_shapes_warning,
     smooth_contour,
     sort_contours,
@@ -275,7 +276,7 @@ def extract_outline_from_stl(
         # Traces are held the way the cutter prints, which is mirrored.
         poly = affinity.scale(poly, xfact=-1, origin=(proj.span_x / 2, 0))
     svg_path_d = write_outline_svg(poly, proj.span_x, proj.span_y, svg_path)
-    others = sort_contours(measure.find_contours(proj.filled.astype(float), 0.5))[2]
+    separate = count_separate(sort_contours(measure.find_contours(proj.filled.astype(float), 0.5)))
 
     return TraceResult(
         polygon=poly,
@@ -290,5 +291,5 @@ def extract_outline_from_stl(
         svg_path=svg_path_d,
         svg_file=str(svg_path),
         extraction_mode="stl",
-        extraction_warning=separate_shapes_warning(others),
+        extraction_warning=separate_shapes_warning(separate),
     )

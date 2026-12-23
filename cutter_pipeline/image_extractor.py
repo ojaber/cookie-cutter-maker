@@ -356,6 +356,10 @@ def extract_mask_complex(
 # Public entry-point
 # ──────────────────────────────────────────────────────────────────────────────
 
+class SeparatePieces(ValueError):
+    """The picture looks like a dashed outline, but its dashes do not close up."""
+
+
 def extract_foreground_mask(
     img: Image.Image,
     mode: ImageMode | Literal["auto"] = "auto",
@@ -397,9 +401,7 @@ def extract_foreground_mask(
         logger.info("Running extraction: DASHED outline (dilate-fill-erode, threshold=%d).", threshold)
         mask = extract_mask_dashed(gray, threshold=threshold)
         if not mask.any():
-            raise ValueError(
-                "This picture is in many separate pieces. Try one joined-up shape."
-            )
+            raise SeparatePieces("This picture is in many separate pieces. Try one joined-up shape.")
         # Soften the pixel-scale jaggies left by binary erosion so the
         # downstream find_contours produces a smooth curve. The 0.5
         # iso-level intersects the blurred boundary halfway, so the

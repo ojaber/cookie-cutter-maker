@@ -129,8 +129,8 @@ def _warning(path: str, tmp_path: Path) -> str:
 
 def test_leaving_shapes_out_is_said(tmp_path):
     path = _picture(tmp_path / "three.png", lambda d: [_circle(d, x, 300, r) for x, r in ((100, 60), (300, 90), (500, 60))])
-    result = trace_image(path, str(tmp_path / "w.svg"), {})
-    assert "3 separate shapes" in result["warning"]
+    result = trace_image(path, str(tmp_path / "w.svg"), {"border": 0.0})
+    assert "biggest of 3 shapes" in result["warning"]
     x0, _, x1, _ = Polygon(result["trace"]["polygon"]["coordinates"][0]).bounds
     assert x1 - x0 == pytest.approx(180 / 600, rel=0.05)   # the biggest one
 
@@ -151,7 +151,7 @@ def test_leaving_parts_of_a_model_out_is_said(tmp_path):
     parts[1].apply_translation([30, 0, 0])
     trimesh.util.concatenate(parts).export(tmp_path / "two.stl")
     result = trace_model(str(tmp_path / "two.stl"), str(tmp_path / "w.svg"), {})
-    assert "2 separate shapes" in result["warning"]
+    assert "biggest of 2 shapes" in result["warning"]
 
 
 # ── The grid hint ─────────────────────────────────────────────────────────────

@@ -2,20 +2,22 @@ from __future__ import annotations
 
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
 import numpy as np
+import shapely
 from PIL import Image, ImageFilter
-from shapely.geometry import LineString, MultiPolygon, Polygon
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 from scipy import ndimage
 from skimage import measure
 
 logger = logging.getLogger(__name__)
 
 from cutter_pipeline import SIMPLIFY
-from cutter_pipeline.image_extractor import ImageMode, extract_foreground_mask
+from cutter_pipeline.border import MAX_BORDER, add_border, holds, joining_border
+from cutter_pipeline.image_extractor import ImageMode, SeparatePieces, extract_foreground_mask
 from cutter_pipeline.lattice_extractor import LatticeDetectionError, extract_lattice_from_mask
 from cutter_pipeline.topology import Topology, TopologyMode, classify_topology, grid_hint, resolve_topology
 
@@ -45,6 +47,20 @@ class TraceResult:
     # When present the lattice line positions are exact millimetres and the
     # cutter must not be rescaled by target_width_mm.
     grid_spec: dict | None = None
+    # The border round the drawing, as a percentage of the cookie's longer side,
+    # and the drawing itself as an SVG path when there is one.
+    border: float = 0.0
+    drawing: str = ""
+
+
+@dataclass
+class SingleTrace:
+    outline: Polygon
+    svg_path: str
+    border: float
+    drawing: str
+    warning: str
+    unjoined: bool   # in parts that no sensible border joins
 
 
 def _svg_from_coords(coords: list[tuple[float, float]]) -> str:
@@ -108,15 +124,18 @@ def _contour_to_polygon(
     return poly
 
 
-def write_outline_svg(outline: Polygon, width: float, height: float, svg_out_path: Path) -> str:
+def write_outline_svg(
+    outline: Polygon, width: float, height: float, svg_out_path: Path, margin: float = 0.0
+) -> str:
     """Draw the outline the way round the cookie will be.
 
     A cutter prints standing on its rim and is turned over to cut, so a trace
     is held mirrored. Showing it like that looks like a mistake, so the drawing
-    turns it back. ``width`` and ``height`` are the space the trace sits in.
+    turns it back. ``width`` and ``height`` are the space the trace sits in, and
+    ``margin`` is how much to show around that.
     """
     svg_path_d = _svg_from_coords(list(outline.exterior.coords))
-    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width:.6f} {height:.6f}">
+    svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="{0 - margin:.6g} {0 - margin:.6g} {width + 2 * margin:.6f} {height + 2 * margin:.6f}">
   <g transform="translate({width:.6f},{height:.6f}) scale(-1,-1)">
     <path d="{svg_path_d}" fill="black"/>
   </g>
@@ -176,11 +195,21 @@ def _write_lattice_svg(lattice, w: float, h: float, svg_out_path: Path) -> str:
     return f"lattice:{lattice.cols}x{lattice.rows}"
 
 
-# Smaller than this share of the main shape is a speck, not something the
-# person drew and would miss.
-_MIN_SEPARATE_SHAPE = 0.02
+# Smaller than this share of the biggest shape is a speck, not something the
+# person drew and would miss. A border still takes in smaller ones close by,
+# like the dot of an i.
+_MIN_SEPARATE_SHAPE = 0.01
+_MIN_PART = 0.003
 _MIN_HOLE = 0.0005
-_MAX_HOLES = 100
+_MAX_PARTS, _MAX_HOLES = 300, 100
+
+
+@dataclass
+class Part:
+    """One connected shape in the picture. ``share`` is its size next to the biggest."""
+    contour: np.ndarray
+    share: float
+    holes: list[np.ndarray] = field(default_factory=list)
 
 
 def _doubled_signed_area(contour: np.ndarray) -> float:
@@ -188,37 +217,47 @@ def _doubled_signed_area(contour: np.ndarray) -> float:
     return float(np.dot(rows, np.roll(cols, -1)) - np.dot(cols, np.roll(rows, -1)))
 
 
-def sort_contours(contours: list[np.ndarray]) -> tuple[np.ndarray, list[np.ndarray], int]:
-    """Pick out the shape to cut: the biggest outline, the holes in it, and how
-    many other shapes stand apart from it."""
+def sort_contours(contours: list[np.ndarray]) -> list[Part]:
+    """The separate shapes in a picture, biggest first, each with its holes."""
     # find_contours runs one way round a shape and the other way round a hole.
     areas = [_doubled_signed_area(c) for c in contours]
     order = sorted(range(len(contours)), key=lambda i: -abs(areas[i]))
-    main = order[0]
-    holes: list[np.ndarray] = []
-    others: list[np.ndarray] = []
+    biggest = areas[order[0]]
+    parts = [Part(contours[order[0]], 1.0)]
+    # Most shapes are nowhere near each other, which their boxes tell quickly.
+    # A halftone picture has thousands of them.
+    low, high = np.full((_MAX_PARTS, 2), np.inf), np.full((_MAX_PARTS, 2), -np.inf)
+    low[0], high[0] = parts[0].contour.min(axis=0), parts[0].contour.max(axis=0)
+    holes = 0
     for i in order[1:]:
-        share = abs(areas[i] / areas[main]) if areas[main] else 0.0
-        is_hole = areas[i] * areas[main] < 0
+        share = abs(areas[i] / biggest) if biggest else 0.0
         if share < _MIN_HOLE:
             break
+        is_hole = areas[i] * biggest < 0
         # Contours never cross, so one point tells which side all of it is on.
         point = contours[i][:1]
-        inside = measure.points_in_poly(point, contours[main])[0]
-        found = holes if inside else others
-        if is_hole != inside or len(found) >= _MAX_HOLES or (not inside and share < _MIN_SEPARATE_SHAPE):
-            continue
-        # Something drawn inside a hole, or inside another shape, is part of it.
-        if not any(measure.points_in_poly(point, c)[0] for c in found):
-            found.append(contours[i])
-    return contours[main], holes, len(others)
+        near = np.flatnonzero(((low <= point) & (point <= high)).all(axis=1))
+        around = next((parts[k] for k in near if measure.points_in_poly(point, parts[k].contour)[0]), None)
+        if around is None:
+            if not is_hole and share >= _MIN_PART and len(parts) < _MAX_PARTS:
+                low[len(parts)], high[len(parts)] = contours[i].min(axis=0), contours[i].max(axis=0)
+                parts.append(Part(contours[i], share))
+        # Something drawn inside a hole is part of the shape around it.
+        elif is_hole and holes < _MAX_HOLES and not any(
+            measure.points_in_poly(point, h)[0] for h in around.holes
+        ):
+            around.holes.append(contours[i])
+            holes += 1
+    return parts
 
 
-def separate_shapes_warning(others: int) -> str:
-    if not others:
-        return ""
-    count = others + 1 if others < 10 else "Many"
-    return f"{count} separate shapes found. Only the biggest is used."
+def count_separate(parts: list[Part]) -> int:
+    """How many of them are more than a speck."""
+    return sum(p.share >= _MIN_SEPARATE_SHAPE for p in parts)
+
+
+def separate_shapes_warning(count: int) -> str:
+    return f"Only the biggest of {count if count < 100 else 'many'} shapes is used." if count > 1 else ""
 
 
 def with_holes(outline: Polygon, holes: list[Polygon]) -> Polygon:
@@ -230,6 +269,29 @@ def with_holes(outline: Polygon, holes: list[Polygon]) -> Polygon:
     return Polygon(outline.exterior, [k.exterior for k in kept])
 
 
+# The drawing is only there to look at.
+_MAX_DRAWN = 300
+_DRAWN_DETAIL = 0.0007
+
+
+def _drawing_path(contours: list[np.ndarray], w: int, h: int, outline: Polygon) -> str:
+    """The drawing itself as an SVG path, to show inside its border."""
+    norm = float(max(w, h))
+    sizes = [abs(_doubled_signed_area(c)) for c in contours]
+    order = sorted(range(len(contours)), key=lambda i: -sizes[i])[:_MAX_DRAWN]
+    cookie = Polygon(outline.exterior)
+    shapely.prepare(cookie)
+    path = []
+    for i in order:
+        if sizes[i] < _MIN_HOLE * sizes[order[0]]:
+            break
+        points = np.column_stack([w - contours[i][:, 1], h - contours[i][:, 0]]) / norm
+        if cookie.contains(Point(points[0])):
+            line = LineString(points).simplify(_DRAWN_DETAIL)
+            path.append("M" + "L".join(f"{x:.4f},{y:.4f}" for x, y in line.coords) + "Z")
+    return "".join(path)
+
+
 def _trace_single(
     contours: list[np.ndarray],
     w: int,
@@ -237,18 +299,53 @@ def _trace_single(
     simplify_epsilon: float,
     svg_out_path: Path,
     stairs: float = _STAIRS,
-) -> tuple[Polygon, str, int]:
-    contour, hole_contours, others = sort_contours(contours)
-    outline = _contour_to_polygon(contour, w, h, simplify_epsilon, stairs)
-    holes = []
-    for hole in hole_contours:
+    border: float | None = None,
+) -> SingleTrace:
+    """Trace the drawing, with ``border`` round it. None means whatever joins
+    the parts of the drawing, which is nothing if it is in one part."""
+    found = sort_contours(contours)
+    separate = count_separate(found)
+    if separate < 2 and not border:
+        found = found[:1]
+
+    def polygon(contour: np.ndarray) -> Polygon | None:
         try:
-            holes.append(_contour_to_polygon(hole, w, h, simplify_epsilon, stairs))
+            return _contour_to_polygon(contour, w, h, simplify_epsilon, stairs)
         except ValueError:
-            continue   # too small to survive simplifying
+            return None   # too small to survive simplifying
+
+    parts = []
+    for part in found:
+        outer = polygon(part.contour)
+        if outer is not None:
+            parts.append(with_holes(outer, [p for p in map(polygon, part.holes) if p is not None]))
+    if not parts:
+        raise ValueError("No shape found. Try a picture with more contrast.")
+
+    wanted = parts[:separate]
+    if border is None:
+        border = joining_border(parts, len(wanted)) if len(wanted) > 1 else 0.0
+    unjoined = border is None
     norm = float(max(w, h))
-    svg_path_d = write_outline_svg(outline, w / norm, h / norm, svg_out_path)
-    return with_holes(outline, holes), svg_path_d, others
+    outline, drawing, inside = parts[0], "", parts[:1]
+    if border:
+        outline, inside = add_border(parts, border)
+        outline = outline.simplify(simplify_epsilon, preserve_topology=True)
+        outline = Polygon(outline.exterior, [r for r in outline.interiors if Polygon(r).area > _MIN_HOLE * outline.area])
+        drawing = _drawing_path(contours, w, h, outline)
+
+    # A border can reach past the edge of the picture, so show more round it.
+    x0, y0, x1, y1 = outline.bounds
+    width, height = w / norm, h / norm
+    margin = max(0.0, -x0, -y0, x1 - width, y1 - height) if border else 0.0
+    svg_path_d = write_outline_svg(outline, width, height, svg_out_path, margin)
+
+    warning = ""
+    if not holds(inside, wanted):
+        warning = separate_shapes_warning(separate) if len(inside) < 2 else "Some shapes are left out."
+        if holds(add_border(parts, MAX_BORDER)[1], wanted):
+            warning += " Raise Border to join them."
+    return SingleTrace(outline, svg_path_d, border or 0.0, drawing, warning, unjoined)
 
 
 # Tracing normalises coordinates to 0..1 and simplifies in that space, so
@@ -398,7 +495,10 @@ def trace_png(
     extraction_mode: Literal["auto", "binary", "dashed", "simple_bg", "complex"] = "auto",
     delta_e_threshold: float = 28.0,
     topology: TopologyParam = "auto",
+    border: float | None = None,
 ) -> TraceResult:
+    if border is not None and not 0 <= border <= MAX_BORDER:
+        raise ValueError(f"Border has to be from 0 to {MAX_BORDER:g}.")
     img, trace_scale = _load_for_tracing(png_path)
     trimmed = trim_dark_bars(img)
     if trimmed is not None:
@@ -408,12 +508,17 @@ def trace_png(
         # same visual effect.
         img = img.filter(ImageFilter.GaussianBlur(radius=smooth_radius * trace_scale))
 
-    binary, detected_mode, warning = extract_foreground_mask(
-        img,
-        mode=extraction_mode,
-        threshold=threshold,
-        delta_e_threshold=delta_e_threshold,
-    )
+    def foreground(mode):
+        return extract_foreground_mask(img, mode=mode, threshold=threshold, delta_e_threshold=delta_e_threshold)
+
+    not_dashes = None
+    try:
+        binary, detected_mode, warning = foreground(extraction_mode)
+    except SeparatePieces as exc:
+        if extraction_mode != "auto":
+            raise
+        not_dashes = exc   # it may be a word, which a border can join
+        binary, detected_mode, warning = foreground("binary")
     if trimmed is not None:
         warning = f"Dark bars around the picture were left out. {warning}".strip()
 
@@ -458,10 +563,15 @@ def trace_png(
                 extraction_warning=warning,
             )
 
-    poly, svg_path_d, others = _trace_single(contours, w, h, simplify_epsilon, svg_path, stairs)
-    warning = f"{warning} {separate_shapes_warning(others)}".strip()
+    # A photo falls into scraps rather than parts, so those are never joined unasked.
+    if border is None and detected_mode == "complex":
+        border = 0.0
+    single = _trace_single(contours, w, h, simplify_epsilon, svg_path, stairs, border)
+    if single.unjoined and not_dashes:
+        raise not_dashes
+    warning = f"{warning} {single.warning}".strip()
     return TraceResult(
-        polygon=poly,
+        polygon=single.outline,
         lattice=None,
         topology="single",
         topology_requested=topology,
@@ -470,10 +580,12 @@ def trace_png(
         cols=None,
         rows=None,
         grid_hint=hint,
-        svg_path=svg_path_d,
+        svg_path=single.svg_path,
         svg_file=str(svg_path),
         extraction_mode=detected_mode,
         extraction_warning=warning,
+        border=single.border,
+        drawing=single.drawing,
     )
 
 
@@ -486,6 +598,7 @@ def trace_png_to_polygon(
     extraction_mode: Literal["auto", "binary", "dashed", "simple_bg", "complex"] = "auto",
     delta_e_threshold: float = 28.0,
     topology: TopologyParam = "auto",
+    border: float | None = None,
 ) -> TraceResult:
     """Backward-compatible entry point; returns full TraceResult."""
     return trace_png(
@@ -497,4 +610,5 @@ def trace_png_to_polygon(
         extraction_mode=extraction_mode,
         delta_e_threshold=delta_e_threshold,
         topology=topology,
+        border=border,
     )

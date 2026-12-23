@@ -62,8 +62,11 @@ def _trace_response(traced: TraceResult, svg_path: str) -> dict[str, Any]:
         "trace": trace_result_to_dict(traced),
         "svg": svg.read_text(encoding="utf-8") if svg.is_file() else "",
         "extraction_mode": traced.extraction_mode,
+        "border": traced.border,
         **_topology_fields(traced),
     }
+    if traced.drawing:
+        result["drawing"] = traced.drawing
     if traced.extraction_warning:
         result["warning"] = traced.extraction_warning
     return result
