@@ -32,7 +32,7 @@ import anyio
 
 import zipfile
 
-from cutter_pipeline import rembg_enabled
+from cutter_pipeline import SIMPLIFY, rembg_enabled
 from app.worker import JobRejected, WorkerUnavailable, shared_pool
 
 _log = logging.getLogger(__name__)
@@ -369,7 +369,7 @@ async def _public_guard_middleware(request: Request, call_next):
     if RATE_LIMIT_PER_MINUTE > 0 and _rate_limited(_client_ip(request)):
         return JSONResponse(
             status_code=429,
-            content={"detail": "Too many requests — please wait a minute and try again."},
+            content={"detail": "Too many tries. Please wait a minute."},
             headers={"Retry-After": "60"},
         )
     if HEAVY_CONCURRENCY <= 0:
@@ -379,7 +379,7 @@ async def _public_guard_middleware(request: Request, call_next):
     except (asyncio.TimeoutError, TimeoutError):
         return JSONResponse(
             status_code=503,
-            content={"detail": "The server is busy right now — please try again in a moment."},
+            content={"detail": "The server is busy. Please try again in a moment."},
             headers={"Retry-After": "15"},
         )
     try:
@@ -456,7 +456,7 @@ async def _worker_unavailable_handler(request: Request, exc: WorkerUnavailable):
     _log.error("%s", exc)
     return JSONResponse(
         status_code=503,
-        content={"detail": "The server is busy right now — please try again in a moment."},
+        content={"detail": "The server is busy. Please try again in a moment."},
         headers={"Retry-After": "15"},
     )
 
@@ -577,7 +577,7 @@ class TraceSettings:
     def __init__(
         self,
         threshold: int = Form(200),
-        simplify: float = Form(0.0008),
+        simplify: float = Form(SIMPLIFY),
         smooth_radius: float = Form(1.0),
         extraction_mode: str = Form("auto"),
         delta_e_threshold: float = Form(28.0),
@@ -735,7 +735,7 @@ async def trace_from_png(
 async def trace_from_stl(
     file: UploadFile = File(...),
     name: str = Form("outline"),
-    simplify: float = Form(0.0008),
+    simplify: float = Form(SIMPLIFY),
     topology: str = Form("auto"),
 ):
     name = _safe_name(name)
@@ -831,7 +831,7 @@ async def pipeline_from_stl(
     file: UploadFile = File(...),
     name: str = Form("cookie_cutter"),
     format: str = Form("stl"),
-    simplify: float = Form(0.0008),
+    simplify: float = Form(SIMPLIFY),
     topology: str = Form("auto"),
     settings: CutterSettings = Depends(),
 ):

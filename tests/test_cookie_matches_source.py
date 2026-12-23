@@ -151,7 +151,7 @@ def test_leaving_parts_of_a_model_out_is_said(tmp_path):
     parts[1].apply_translation([30, 0, 0])
     trimesh.util.concatenate(parts).export(tmp_path / "two.stl")
     result = trace_model(str(tmp_path / "two.stl"), str(tmp_path / "w.svg"), {})
-    assert "Your model has 2 separate shapes" in result["warning"]
+    assert "2 separate shapes" in result["warning"]
 
 
 # ── The grid hint ─────────────────────────────────────────────────────────────

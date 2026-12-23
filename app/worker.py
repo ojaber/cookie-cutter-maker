@@ -43,8 +43,8 @@ class WorkerUnavailable(Exception):
 
 
 _ADVICE = "Try a simpler shape, a smaller file, or a grid with fewer cells."
-TOO_BIG = f"That one is too large or detailed for this server to process. {_ADVICE}"
-TOO_SLOW = f"That one took too long to process, so it was stopped. {_ADVICE}"
+TOO_BIG = f"That one is too large or detailed for this server. {_ADVICE}"
+TOO_SLOW = f"That one took too long, so it was stopped. {_ADVICE}"
 
 
 # ── Worker process ────────────────────────────────────────────────────────────

@@ -1,22 +1,11 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 import trimesh
 from shapely.geometry import box
 
 from cutter_pipeline.stl_cutter import polygon_to_cookie_cutter_stl
-
-
-def _radial_band_stats(mesh: trimesh.Trimesh, z_min: float, z_max: float) -> tuple[float, float]:
-    verts = mesh.vertices
-    band = verts[(verts[:, 2] >= z_min) & (verts[:, 2] <= z_max)]
-    if len(band) == 0:
-        return 0.0, 0.0
-    center = band[:, :2].mean(axis=0)
-    d = np.linalg.norm(band[:, :2] - center, axis=1)
-    outer_r = float(np.percentile(d, 95))
-    inner_r = float(np.percentile(d, 5))
-    return outer_r, inner_r
 
 
 def _min_top_wall_mm(mesh: trimesh.Trimesh) -> float:
@@ -84,20 +73,12 @@ def test_taper_reduces_top_wall_thickness(tmp_path: Path) -> None:
     )
 
     mesh = trimesh.load(out_path, force="mesh")
-    zmax = mesh.vertices[:, 2].max()
-    bevel_h = 2.0
-    bevel_start = zmax - bevel_h
-    top_outer, top_inner = _radial_band_stats(mesh, zmax - 0.2, zmax + 1e-6)
-    mid_outer, mid_inner = _radial_band_stats(mesh, zmax - bevel_h - 0.1, zmax - bevel_h + 0.1)
-
-    assert top_outer < mid_outer - 0.3, f"Taper too small (top {top_outer:.3f}, mid {mid_outer:.3f})"
-    assert abs(top_inner - mid_inner) < 0.2, (
-        f"Inner wall drifted (top {top_inner:.3f}, mid {mid_inner:.3f})"
-    )
-
-    bevel_band = mesh.vertices[mesh.vertices[:, 2] >= bevel_start - 1e-6]
-    unique_bevel_z = np.unique(np.round(bevel_band[:, 2], 3))
-    assert len(unique_bevel_z) >= 6, f"Expected gradual bevel profile, found only {len(unique_bevel_z)} levels"
+    # The wall is 1.0 mm up to 18 mm, then slopes evenly to 0.5 mm at the top,
+    # all of it on the outside.
+    for z, outer, inner in ((17.9, 60.0, 58.0), (18.5, 59.75, 58.0), (19.0, 59.5, 58.0), (19.99, 59.0, 58.0)):
+        outline = mesh.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1])
+        widths = sorted(np.ptp(np.asarray(ring)[:, 0]) for ring in outline.discrete)
+        assert widths == pytest.approx([inner, outer], abs=0.02), z
 
 
 def test_taper_top_wall_has_minimum_guard(tmp_path: Path) -> None:

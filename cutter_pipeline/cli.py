@@ -2,6 +2,7 @@ import argparse
 import os
 from dotenv import load_dotenv
 
+from cutter_pipeline import SIMPLIFY
 from cutter_pipeline.outline_openai import generate_outline_png
 from cutter_pipeline.grid_spec import build_grid_trace, grid_size_mm
 from cutter_pipeline.stl_dispatch import generate_stl_from_trace
@@ -52,7 +53,7 @@ def main():
     p.add_argument("--mirror", action="store_true", help="Flip the cookie left to right; by default it matches the source")
     p.add_argument("--min-component-area-mm2", type=float, default=25.0, help="Discard tiny disconnected islands below this area")
     p.add_argument("--threshold", type=int, default=200)
-    p.add_argument("--simplify", type=float, default=0.0008)
+    p.add_argument("--simplify", type=float, default=SIMPLIFY)
     p.add_argument("--smooth-radius", type=float, default=1.0, help="Gaussian blur radius (pixels) before tracing")
 
     args = p.parse_args()

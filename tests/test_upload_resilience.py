@@ -63,7 +63,7 @@ def test_a_phone_screenshot_traces_the_picture_in_it(client):  # noqa: F811
     direct, shot = _post(client, _bytes(_house())), _post(client, _bytes(_screenshot(_house())))
     assert direct.status_code == 200, direct.text
     assert shot.status_code == 200, shot.text
-    assert "dark bars" in shot.json()["warning"]
+    assert "dark bars" in shot.json()["warning"].lower()
     a, b = shape(direct.json()["trace"]["polygon"]), shape(shot.json()["trace"]["polygon"])
     (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) = a.bounds, b.bounds
     assert bx1 - bx0 == pytest.approx(ax1 - ax0, rel=0.02)

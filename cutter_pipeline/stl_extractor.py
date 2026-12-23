@@ -15,11 +15,13 @@ from skimage import measure
 
 from cutter_pipeline.lattice_extractor import LatticeDetectionError, extract_lattice_from_mask
 from cutter_pipeline.topology import grid_hint
+from cutter_pipeline import SIMPLIFY
 from cutter_pipeline.trace_outline import (
     TopologyParam,
     TraceResult,
     _write_lattice_svg,
     separate_shapes_warning,
+    smooth_contour,
     sort_contours,
     write_outline_svg,
 )
@@ -115,7 +117,7 @@ def _silhouette_polygon(proj: _Projection, simplify_epsilon: float) -> Polygon:
     if not contours:
         raise ValueError("Could not extract a valid outline from the STL.")
     contour = max(contours, key=lambda c: Polygon(c).area if len(c) >= 4 else 0.0)
-    line = LineString(proj.to_norm(contour)).simplify(simplify_epsilon, preserve_topology=True)
+    line = LineString(proj.to_norm(smooth_contour(contour))).simplify(simplify_epsilon, preserve_topology=True)
     poly = Polygon(list(line.coords)).buffer(0)
     if isinstance(poly, MultiPolygon):
         poly = max(poly.geoms, key=lambda g: g.area)
@@ -165,7 +167,7 @@ def _is_cutter_on_its_rim(mesh: trimesh.Trimesh, proj: _Projection) -> bool:
 def extract_outline_from_stl(
     stl_path: str,
     svg_out_path: str,
-    simplify_epsilon: float = 0.0008,
+    simplify_epsilon: float = SIMPLIFY,
     topology: TopologyParam = "auto",
 ) -> TraceResult:
     mesh = trimesh.load(stl_path, force="mesh")
@@ -258,5 +260,5 @@ def extract_outline_from_stl(
         svg_path=svg_path_d,
         svg_file=str(svg_path),
         extraction_mode="stl",
-        extraction_warning=separate_shapes_warning(others).replace("picture", "model"),
+        extraction_warning=separate_shapes_warning(others),
     )

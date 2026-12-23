@@ -80,12 +80,12 @@ def _check_image(path: str) -> None:
         limit_mp = Image.MAX_IMAGE_PIXELS * 2 // 1_000_000
         raise ValueError(
             f"That image has too many pixels (over {limit_mp} megapixels). "
-            "Resize it to a few thousand pixels across and try again."
+            "Try a smaller one."
         ) from None
     except MemoryError:
         raise
     except Exception:
-        raise ValueError("Uploaded file is not a valid image.") from None
+        raise ValueError("That file is not a valid image.") from None
     logger.info("Image upload — %s %dx%d, %.1fKB", fmt, w, h, os.path.getsize(path) / 1024)
 
 
@@ -107,7 +107,7 @@ def trace_model(stl_path: str, svg_path: str, settings: dict[str, Any]) -> dict[
     except MemoryError:
         raise
     except Exception:
-        raise ValueError("Uploaded file is not a valid STL.") from None
+        raise ValueError("That file is not a valid STL.") from None
     traced = extract_outline_from_stl(stl_path, svg_path, **settings)
     return {**_trace_response(traced, svg_path), **size}
 

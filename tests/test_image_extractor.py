@@ -128,7 +128,7 @@ def test_extract_foreground_mask_complex_disabled_raises(monkeypatch):
     rng = np.random.default_rng(0)
     arr = rng.integers(0, 256, size=(96, 96, 3), dtype=np.uint8)
     img = Image.fromarray(arr, "RGB")
-    with pytest.raises(ValueError, match="Background Removal"):
+    with pytest.raises(ValueError, match="plain background"):
         ie.extract_foreground_mask(img, mode="auto")
 
 

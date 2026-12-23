@@ -41,24 +41,20 @@ length of the request that uses them, and your browser holds the results.
 
 ![The Make it 3D step: size sliders on the left, a 3D preview of the cutter on the right](docs/images/app.png)
 
-Three steps, in plain language. Pick a shape, check the outline that was traced
-from it, then set the size and generate. The measurements that matter (width,
-height, wall thickness) are on the surface; the fiddly ones (cutting edge
-profile, grip rim, corner rounding) live behind an "Advanced settings"
-disclosure so they are there when you want them and out of the way when you
-don't.
+Three steps: pick a shape, check its outline, then set the size and make the
+cutter. Width, height and wall thickness are in view. The cutting edge, rim and
+corner settings are under "More settings". Controls that do nothing for the
+shape at hand are hidden.
 
-Every setting is labelled in millimetres with a tooltip explaining what it does
-to the print. The result panel reports the real measured footprint of the
-finished mesh, not the number you asked for, because the grip rim makes the
-part a few millimetres larger than the outline. There is a light and a dark
-theme, and it works on a phone. On a touch screen, tap the 3D preview to turn
-the model with a finger, and tap Done to go back to scrolling.
+The result shows the measured size of the finished part, which is a few
+millimetres larger than the outline because of the rim. There is a light and a
+dark theme. On a touch screen, tap the 3D preview to turn the model with a
+finger, and tap Done to go back to scrolling.
 
-The outline is drawn the way the cookie will come out, which is the way round
-your picture is. The cutter itself looks reversed, because it prints standing
-on its rim and is turned over to cut. Tick "Mirror left to right" to flip the
-cookie.
+The outline and the 3D preview are the same way round as your picture, because
+the preview shows the cutter as you would use it, with the rim on top. The file
+stands on its rim, ready to print, so in a slicer it looks mirrored. Tick
+"Mirror" to flip the cookie.
 
 A cutter is one piece, so a picture with several separate shapes gives a cutter
 for the biggest one, and says so. Holes in the shape are filled in unless you
@@ -205,7 +201,7 @@ Fly.io, Railway, a small VPS. Use the full `requirements.txt` and the
 
 | Variable | Default | Description |
 |---|---|---|
-| `OPENAI_API_KEY` | _(unset)_ | Enables text-to-outline generation via the OpenAI Images API. Unset, the "From text" tab is shown as unavailable and the endpoint returns HTTP 402. |
+| `OPENAI_API_KEY` | _(unset)_ | Enables text-to-outline generation via the OpenAI Images API. Unset, the "From text" tab is hidden and the endpoint returns HTTP 402. |
 | `REMBG_ENABLED` | `true` | Background removal for photographic images. Set `false` to fall back to Felzenszwalb graph-cut segmentation, which is faster and less accurate. Turn it off below ~2 GB of RAM; rembg loads a ~170 MB U2Net model at startup. |
 | `MAX_UPLOAD_BYTES` | `20971520` | Largest accepted upload (20 MB). |
 | `MAX_TRACE_BYTES` | `4194304` | Largest trace accepted by `/stl/generate` (4 MB). A typical outline is a few KB. |
@@ -232,8 +228,11 @@ bed with no supports and the cutting edge pointing up.
 
 Sharp corners are rounded by a configurable amount before the walls are built,
 because an unmodified sharp corner pinches the wall down to a point too thin to
-print. Disconnected specks below a minimum area are dropped for the same
-reason.
+print.
+
+Pixel stairs are taken out of the traced line before it becomes a wall, so
+curves come out as curves. The simplified outline stays within about 0.02 mm of
+the smoothed one on a 95 mm cutter.
 
 One thing that surprises people: many slicers display a closed solid with a
 void inside as if it were solid. Use section or cut view to confirm the cavity
