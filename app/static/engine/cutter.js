@@ -101,18 +101,23 @@ function holeSolids(holes, reach, { wall, tip, totalH, taperH, barH }) {
   return { walls, hollows, bars: holes.flatMap((h) => bars(h, reach)).map((b) => taperedSolid(b, null, 0, high, high)) };
 }
 
+const ringToMm = (ring, scale, smooth) => fillTightCorners(polygon(ring.xy.map((v) => v * scale)).buffer(0), smooth);
+
+/** The cookie itself in millimetres, and how much bigger that is. */
+export function cookieShape(outline, width, smooth) {
+  const [x0, , x1] = outline.bounds, scale = width / (x1 - x0);
+  const cookie = largest(ringToMm(outline.exterior, scale, smooth).polygons)?.filled;
+  if (!cookie) throw new PictureError('Invalid polygon bounds');
+  return { cookie, scale };
+}
+
 /** The cookie is `outline`, `width_mm` wide, and the wall stands around it. */
 export function outlineCutter(outline, s) {
   const shape = outline.buffer(0), totalH = s.total_h_mm;
   if (shape.isEmpty) throw new PictureError('Empty polygon');
-  const [x0, , x1] = shape.bounds;
   const wallMm = Math.max(s.wall_mm, MIN_WALL), rimH = Math.max(0, Math.min(s.flange_h_mm, totalH));
-  const scale = s.width_mm / (x1 - x0), tidy = Math.max(s.cleanup_mm, s.tip_smooth_mm);
-  const toMm = (ring) => fillTightCorners(polygon(ring.xy.map((v) => v * scale)).buffer(0), tidy);
-
-  const whole = shape.isPolygon ? shape : largest(shape.polygons);
-  const cookie = largest(toMm(whole.exterior).polygons)?.filled;
-  if (!cookie) throw new PictureError('Invalid polygon bounds');
+  const whole = shape.isPolygon ? shape : largest(shape.polygons), smooth = Math.max(s.cleanup_mm, s.tip_smooth_mm);
+  const { cookie, scale } = cookieShape(whole, s.width_mm, smooth);
   const wall = cookie.buffer(wallMm);
 
   // Sharp outer corners by default, rounded only by their own slider.
@@ -138,7 +143,7 @@ export function outlineCutter(outline, s) {
 
   const inner = whole.interiors;
   if (!s.keep_holes) return { mesh };
-  const holes = usableHoles(inner.map(toMm).filter((h) => h.isPolygon), cookie, wallMm);
+  const holes = usableHoles(inner.map((ring) => ringToMm(ring, scale, smooth)).filter((h) => h.isPolygon), cookie, wallMm);
   if (holes.length) {
     const extra = holeSolids(holes, cookie.buffer(wallMm / 2), { wall: wallMm, tip: edgeMm, totalH, taperH, barH: rimH });
     mesh = combine([combine([mesh, ...extra.walls], extra.hollows), ...extra.bars]);

@@ -10,7 +10,7 @@ import inspect
 import re
 from pathlib import Path
 
-from app.main import CutterSettings
+from app.main import CutterSettings, stl_stamp
 from cutter_pipeline.stl_cutter import MIN_EDGE_MM, MIN_WALL_MM
 
 STATIC = Path(__file__).resolve().parent.parent / "app" / "static"
@@ -20,6 +20,7 @@ SERVER_NAMES = {
     "width": "width_mm", "height": "total_h_mm", "wall": "wall_mm", "bottomWall": "bottom_wall_mm",
     "cuttingWallH": "cutting_wall_h_mm", "flangeH": "flange_h_mm", "flangeOut": "flange_out_mm",
     "flangeChamfer": "flange_chamfer_mm", "flangeCornerRadius": "flange_corner_radius_mm", "tipSmooth": "tip_smooth_mm",
+    "stampDepth": "stamp_h_mm",
 }
 
 
@@ -32,7 +33,7 @@ def _sliders() -> dict[str, dict[str, float]]:
 
 
 def test_the_page_starts_where_the_server_does():
-    server = inspect.signature(CutterSettings).parameters
+    server = {**inspect.signature(CutterSettings).parameters, **inspect.signature(stl_stamp).parameters}
     assert set(_sliders()) == set(SERVER_NAMES)
     for name, slider in _sliders().items():
         assert slider["value"] == server[SERVER_NAMES[name]].default.default, name

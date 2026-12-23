@@ -1,4 +1,4 @@
-// The four things the page asks for. Each answers with what the server's
+// The things the page asks for. Each answers with what the server's
 // endpoint of the same kind sends back, so the page cannot tell them apart.
 
 import { outlineCutter } from './cutter.js';
@@ -7,6 +7,7 @@ import { latticeFromSpec, latticeSvg } from './grid.js';
 import { gridCutter } from './gridcutter.js';
 import { traceModel } from './model.js';
 import { toStl } from './solids.js';
+import { stamp } from './stamp.js';
 import { tracePicture } from './trace.js';
 
 const pairs = (ring) => { const xy = ring.xy; return Array.from({ length: xy.length / 2 }, (_, i) => [xy[2 * i], xy[2 * i + 1]]); };
@@ -23,11 +24,24 @@ function summary(t) {
   };
 }
 
-function answer({ traced: { outline, ...traced }, svg, border = 0, drawing }) {
-  if (outline) traced.polygon = { type: 'Polygon', coordinates: [outline.exterior, ...outline.interiors].map(pairs) };
+function answer({ traced: { outline, lines, ...traced }, svg, border = 0, drawing }) {
+  const rings = (g) => [g.exterior, ...g.interiors].map(pairs);
+  if (outline) traced.polygon = { type: 'Polygon', coordinates: rings(outline) };
+  // A tenth of a pixel is plenty, and it keeps the trace small.
+  if (lines?.length) traced.lines = lines.map((g) => rings(g).map((ring) => ring.map((p) => p.map((v) => Math.round(v * 1e5) / 1e5))));
   return {
     trace: traced, svg, extraction_mode: traced.extraction_mode, border, ...summary(traced),
     ...(drawing && { drawing }), ...(traced.extraction_warning && { warning: traced.extraction_warning }),
+  };
+}
+
+/** Turns the rings of a trace into polygons, flipped left to right if asked. */
+function reader(trace, mirror) {
+  const xs = trace.polygon.coordinates[0].map((p) => p[0]);
+  const across = xs.reduce((a, b) => Math.max(a, b)) + xs.reduce((a, b) => Math.min(a, b));
+  return (rings) => {
+    const [shell, ...holes] = rings.map((ring) => ring.flatMap(([x, y]) => [mirror ? across - x : x, y]));
+    return polygon(shell, holes);
   };
 }
 
@@ -59,16 +73,19 @@ const jobs = {
       if (settings.mirror) x_lines = x_lines.map((x) => x0 + x1 - x).reverse();
       built = gridCutter({ x_lines, y_lines, bounds: [x0, y0, x1, y1] }, spec ? { ...settings, width_mm: gridFields(spec).grid_width_mm } : settings);
     } else {
-      const rings = trace.polygon.coordinates, xs = rings[0].map((p) => p[0]);
-      const across = xs.reduce((a, b) => Math.max(a, b)) + xs.reduce((a, b) => Math.min(a, b));
-      const [shell, ...holes] = rings.map((ring) => ring.flatMap(([x, y]) => [settings.mirror ? across - x : x, y]));
-      built = outlineCutter(polygon(shell, holes), settings);
+      built = outlineCutter(reader(trace, settings.mirror)(trace.polygon.coordinates), settings);
     }
     const { mesh, ...info } = built, { stl, ...footprint } = toStl(mesh);
     return {
       stl,
       info: { extraction_mode: trace.extraction_mode, ...summary(trace), ...info, ...footprint, ...(trace.extraction_warning && { warning: trace.extraction_warning }) },
     };
+  },
+
+  stamp({ trace, settings }) {
+    const read = reader(trace, settings.mirror);
+    const { stl, ...info } = toStl(stamp(read(trace.polygon.coordinates), (trace.lines || []).flatMap((rings) => read(rings).buffer(0).polygons), settings).mesh);
+    return { stl, info };
   },
 };
 

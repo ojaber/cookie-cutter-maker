@@ -86,6 +86,12 @@ def _generate(client, trace: dict, **data):
     )
 
 
+def _stamp(client, trace: dict, **data):
+    return client.post(
+        "/stl/stamp", data=data, files={"trace": ("trace.json", json.dumps(trace), "application/json")},
+    )
+
+
 def _info(resp) -> dict:
     return json.loads(resp.headers["X-Cutter-Info"])
 
@@ -578,3 +584,39 @@ def test_job_routes_are_gone(client):
     assert client.post("/trace/from-job", data={"job_id": "a" * 32}).status_code in (404, 405)
     assert client.post("/stl/from-job", data={"job_id": "a" * 32}).status_code in (404, 405)
     assert client.get("/files/" + "a" * 32 + "/x.stl").status_code == 404
+
+
+# ── The stamp ─────────────────────────────────────────────────────────────────
+
+DINO = (Path(__file__).resolve().parent.parent / "app" / "static" / "dino.png").read_bytes()
+
+
+def test_stamp_for_the_lines_inside(client):
+    trace = _trace_png(client, DINO)["trace"]
+    r = _stamp(client, trace, width_mm=80, stamp_h_mm=3, name="dino-stamp", wall_mm=1)
+    assert r.status_code == 200, r.text
+    assert 'filename="dino-stamp.stl"' in r.headers["content-disposition"]
+    assert _extent_x(r.content) == pytest.approx(79, abs=0.05)   # half a millimetre short on each side
+    assert _info(r)["footprint_w_mm"] == pytest.approx(79, abs=0.05)
+
+
+def test_no_stamp_without_lines(client):
+    trace = _trace_png(client, (Path(__file__).parent / "assets" / "heart.png").read_bytes())["trace"]
+    assert "lines" not in trace
+    r = _stamp(client, trace)
+    assert r.status_code == 400 and r.json()["detail"] == "There are no lines inside this shape."
+
+
+@pytest.mark.parametrize("lines", ["x", {"a": 1}, [1], [[]], [[[[0, 0], [1, 1]]]], [[[[0, 0], [1, 0], [1, "a"], [0, 0]]]],
+                                   [[[[0, 0], [1, 0], [1, 1], [0, 0]]]] * 501])
+def test_bad_lines_are_refused(client, lines):
+    trace = {**_trace_png(client, DINO)["trace"], "lines": lines}
+    for post in (_generate, _stamp):
+        assert post(client, trace).status_code == 400
+
+
+def test_zip_has_the_stamp(client):
+    r = client.post("/pipeline/from-png", data={"format": "zip", "name": "d"}, files={"file": ("a.png", DINO, "image/png")})
+    assert r.status_code == 200, r.text
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        assert {"d.stl", "d-stamp.stl"} <= set(z.namelist())

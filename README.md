@@ -2,7 +2,8 @@
 
 [![CI](https://github.com/ojaber/cookie-cutter-maker/actions/workflows/ci.yml/badge.svg)](https://github.com/ojaber/cookie-cutter-maker/actions/workflows/ci.yml)
 
-Turn a picture or a word into a 3D-printable cookie cutter. Drop in a drawing, a
+Turn a picture or a word into a 3D-printable cookie cutter, with a stamp for the
+lines inside. Drop in a drawing, a
 logo, a photo or a 3D model, or type a name in English or Arabic. Check the
 outline it traced, and download an STL that is ready for your slicer.
 
@@ -71,6 +72,16 @@ drawing inside it. "Border" changes it, puts one round a single shape, or at 0
 cuts only the biggest piece. The border grows and shrinks with the cookie.
 Pieces too far apart to join are left out, and the page says so.
 
+![A dog drawing with an ear line, and the cutter and stamp made from it](docs/images/stamp.png)
+
+A cutter only cuts round the outside. For the lines inside, like an eye, a door
+or the letters of a name, there is a stamp: a second piece that drops into the
+cutter and presses them in. The preview shows what it will press. Cut the
+cookie and leave the cutter there, drop the stamp in with the lines down, and
+press. Then lift off the cutter, and the stamp after it. The two files can go on
+the bed together and print in one go. Neither needs supports. The stamp looks
+backwards, so that the cookie does not. Photos, grids and 3D models get none.
+
 Holes in the shape are filled in unless you turn on "Keep holes", which adds a
 wall around each hole and flat bars across the grip side to hold it.
 
@@ -108,8 +119,8 @@ blackletter for English, and Naskh, Ruqaa, Nastaliq and Kufi among others for
 Arabic. A new line in the box is a new line on the cookie.
 
 The words are drawn in your browser and traced like a picture, with a border
-that holds the letters and dots together. The cutter cuts round the words. It
-does not press the letters into the dough.
+that holds the letters and dots together. The cutter cuts round the words, and the
+stamp presses the letters into the dough.
 
 The fonts are in `app/static/fonts`, all under the SIL Open Font License. To add
 one, put its file there and a line in `app/static/lettering.js`.
@@ -161,7 +172,7 @@ python -m cutter_pipeline.cli --prompt "a heart shape silhouette" --outdir outpu
 
 The HTTP API mirrors this, and keeps nothing between calls. The one-shot form
 takes a source and returns the STL as the response body (`-F format=zip` adds
-the outline SVG, the source and the trace):
+the stamp, the outline SVG, the source and the trace):
 
 ```bash
 curl -X POST http://localhost:8000/pipeline/from-grid \
@@ -173,7 +184,8 @@ The two-step form is what the web app uses. `/trace/from-png`,
 `/trace/from-stl` and `/trace/from-grid` return the traced outline as `trace`
 (a few KB of JSON) along with an SVG preview. Post that `trace` back to
 `/stl/generate` as a file field with whatever size settings you want, as many
-times as you like, without re-uploading the source. To re-trace with different
+times as you like, without re-uploading the source. If the trace has `lines`,
+post it to `/stl/stamp` with the same settings for the stamp that fits. To re-trace with different
 outline settings, send the source again. Every STL response carries its
 measured size and topology as JSON in the `X-Cutter-Info` header.
 

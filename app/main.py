@@ -201,6 +201,7 @@ _HEAVY_PATHS = {
     "/trace/from-stl",
     "/trace/from-grid",
     "/stl/generate",
+    "/stl/stamp",
     "/pipeline/from-png",
     "/pipeline/from-stl",
     "/pipeline/from-grid",
@@ -694,6 +695,10 @@ async def _build_response(
     """Build the cutter for a trace job's result and send it back."""
     stl_path = work / f"{name}.stl"
     info = await _job("build_cutter", traced["trace"], str(stl_path), settings.width_mm, settings.shape)
+    if fmt == "zip" and traced["trace"].get("lines"):
+        stamp_path = work / f"{name}-stamp.stl"
+        await _job("build_stamp", traced["trace"], str(stamp_path), settings.width_mm, settings.shape)
+        extras = [stamp_path, *extras]
     for key in ("source_width_mm", "source_height_mm"):
         if key in traced:
             info[key] = traced[key]
@@ -802,14 +807,31 @@ async def stl_generate(
 ):
     """Build a cutter from a trace the client already holds. Returns the STL
     as the response body, with the size summary in ``X-Cutter-Info``."""
-    name = _safe_name(name)
+    return await _build_posted("build_cutter_from_upload", trace, _safe_name(name), settings.width_mm, settings.shape)
+
+
+@app.post("/stl/stamp")
+async def stl_stamp(
+    trace: UploadFile = File(..., description="The `trace` object a /trace/* response returned, as JSON."),
+    name: str = Form("cookie_cutter-stamp"),
+    stamp_h_mm: float = Form(2.0, description="How far the lines stand up, which is how deep they press in."),
+    settings: CutterSettings = Depends(),
+):
+    """Build the stamp for the lines inside a drawing. Send the settings the
+    cutter was made with, so that the two fit. Only works for a trace that has
+    ``lines``."""
+    return await _build_posted(
+        "build_stamp_from_upload", trace, _safe_name(name), settings.width_mm, {**settings.shape, "depth_mm": stamp_h_mm},
+    )
+
+
+async def _build_posted(job: str, trace: UploadFile, name: str, width_mm: float, shape: dict[str, Any]) -> Response:
     raw = await trace.read(MAX_TRACE_BYTES + 1)
     if len(raw) > MAX_TRACE_BYTES:
         raise HTTPException(status_code=413, detail="Trace is too large.")
     with _scratch_dir() as work:
         stl_path = work / f"{name}.stl"
-        info = await _job("build_cutter_from_upload", raw, str(stl_path), settings.width_mm, settings.shape)
-        return _cutter_response(name, stl_path, info)
+        return _cutter_response(name, stl_path, await _job(job, raw, str(stl_path), width_mm, shape))
 
 
 # ── One-shot endpoints for scripts and the API ────────────────────────────────

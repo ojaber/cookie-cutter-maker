@@ -104,6 +104,23 @@ def _pocket_cuts(
     return cuts
 
 
+def cookie_shape(outline: Polygon, width_mm: float, smooth_mm: float) -> tuple[Polygon, float]:
+    """The cookie itself in millimetres, and how much bigger that is."""
+    minx, _, maxx, _ = outline.bounds
+    if maxx <= minx:
+        raise ValueError("Invalid polygon bounds")
+    scale = width_mm / (maxx - minx)
+    cookie = max(polygons(ring_to_mm(outline.exterior, scale, smooth_mm)), key=lambda g: g.area, default=None)
+    if cookie is None:
+        raise ValueError("Invalid polygon bounds")
+    return Polygon(cookie.exterior), scale
+
+
+def ring_to_mm(ring, scale: float, smooth_mm: float) -> Polygon:
+    shape = Polygon([(x * scale, y * scale) for x, y in ring.coords]).buffer(0)
+    return _fill_tight_corners(shape, smooth_mm)
+
+
 def polygon_to_cookie_cutter_stl(
     polygon: Polygon,
     out_path: str,
@@ -134,23 +151,11 @@ def polygon_to_cookie_cutter_stl(
     if poly.is_empty:
         raise ValueError("Empty polygon")
 
-    minx, miny, maxx, maxy = poly.bounds
-    w = maxx - minx
-    if w <= 0:
-        raise ValueError("Invalid polygon bounds")
     wall_mm = max(wall_mm, MIN_WALL_MM)
     # A flange taller than the cutter would float above the walls.
     flange_h_mm = max(0.0, min(flange_h_mm, total_h_mm))
-    scale = target_width_mm / w
-
-    def to_mm(ring) -> Polygon:
-        shape = Polygon([(x * scale, y * scale) for x, y in ring.coords]).buffer(0)
-        return _fill_tight_corners(shape, max(cleanup_mm, tip_smooth_mm))
-
-    cookie = max(polygons(to_mm(poly.exterior)), key=lambda g: g.area, default=None)
-    if cookie is None:
-        raise ValueError("Invalid polygon bounds")
-    cookie = Polygon(cookie.exterior)
+    smooth_mm = max(cleanup_mm, tip_smooth_mm)
+    cookie, scale = cookie_shape(poly, target_width_mm, smooth_mm)
     wall = cookie.buffer(wall_mm, join_style=1)
 
     # Offset the flange with mitre joins (sharp corners by default), then round
@@ -185,7 +190,9 @@ def polygon_to_cookie_cutter_stl(
     cuts.append(tapered_solid(cookie, None, -1.0, total_h_mm + 1.0, total_h_mm + 1.0))
     mesh = _combine([m for m in solids if m is not None], cuts)
 
-    wanted = [] if drop_holes else [h for h in map(to_mm, poly.interiors) if h.geom_type == "Polygon"]
+    wanted = [] if drop_holes else [
+        h for h in (ring_to_mm(ring, scale, smooth_mm) for ring in poly.interiors) if h.geom_type == "Polygon"
+    ]
     holes = usable_holes(wanted, cookie, wall_mm)
     if holes:
         extra = hole_solids(

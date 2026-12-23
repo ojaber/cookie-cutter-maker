@@ -157,6 +157,13 @@ export class Shape {
   }
   /** The polygon without its holes. */
   get filled() { return polygon(this.exterior.xy); }
+  /** The area inside a ring. */
+  get asPolygon() { return polygon(this.xy); }
+  /** A polygon grown by `k` from the origin. */
+  scaled(k) {
+    const grow = (ring) => ring.xy.map((v) => v * k);
+    return polygon(grow(this.exterior), this.interiors.map(grow));
+  }
 
   get parts() {
     if (this.type < 4) return [this];

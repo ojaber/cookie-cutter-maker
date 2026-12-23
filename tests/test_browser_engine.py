@@ -48,6 +48,25 @@ def _draw(name, folder):
             d.line((100 + 120 * i, 60, 100 + 120 * i, 420), fill="black", width=6)
         for i in range(4):
             d.line((100, 60 + 120 * i, 580, 60 + 120 * i), fill="black", width=6)
+    elif name == "face":   # coloured in, with a black outline
+        d.ellipse((150, 50, 550, 450), fill=(250, 190, 60), outline="black", width=14)
+        d.ellipse((260, 170, 310, 240), fill="black")
+        d.ellipse((275, 185, 290, 205), fill="white")
+        d.ellipse((390, 170, 440, 240), fill="black")
+        d.arc((250, 200, 450, 380), 20, 160, fill="black", width=8)
+    elif name == "mask":   # black, with white eyes
+        d.ellipse((150, 50, 550, 450), fill="black")
+        d.ellipse((240, 170, 320, 230), fill="white")
+        d.ellipse((380, 170, 460, 230), fill="white")
+    elif name == "chalk":   # white on dark
+        img.paste((20, 30, 60), (0, 0, 700, 500))
+        d.ellipse((150, 50, 550, 450), outline="white", width=14)
+        d.line((250, 250, 450, 250), fill="white", width=14)
+    elif name == "busy":   # hundreds of rings in one tangle
+        d.ellipse((110, 10, 590, 490), outline="black", width=8)
+        for i in range(900):
+            x, y = 180 + (i * 97) % 330, 80 + (i * 61) % 330
+            d.ellipse((x, y, x + 18, y + 18), outline="black", width=2)
     elif name == "blank":
         pass
     path = folder / f"{name}.png"
@@ -61,7 +80,7 @@ def _model(folder):
     return path
 
 
-PICTURES = ["dino", "word", "donut", "colour", "grid", "blank"]
+PICTURES = ["dino", "word", "donut", "colour", "grid", "face", "mask", "chalk", "busy", "blank"]
 
 
 @pytest.fixture(scope="module")
@@ -73,13 +92,23 @@ def both(tmp_path_factory):
 
     def add(name, trace, job, **settings):
         stl = folder / f"{name}-server.stl"
+        holes = name == "dino"   # the others have nothing left to stamp without them
         try:
             answer = trace(str(folder / f"{name}.svg"))
             info = jobs.build_cutter_from_upload(json.dumps(answer["trace"]).encode(), str(stl), 95, {**keep, **settings})
             server[name] = {"answer": answer, "info": info, "stl": stl}
+            if answer["trace"].get("lines"):
+                server[name]["stamp"] = jobs.build_stamp_from_upload(
+                    json.dumps(answer["trace"]).encode(), str(stl).replace(".stl", "-stamp.stl"), 95,
+                    {**CUTTER, "drop_holes": not holes, "depth_mm": 2.5},
+                )
         except ValueError as e:
             server[name] = {"error": str(e)}
-        asked.append({**job, "cutter": {**CUTTER, **settings, "width_mm": 95, "keep_holes": True}, "stl": str(folder / f"{name}-browser.stl")})
+        asked.append({
+            **job, "stl": str(folder / f"{name}-browser.stl"),
+            "cutter": {**CUTTER, **settings, "width_mm": 95, "keep_holes": True},
+            "stamp": {"keep_holes": holes, "stamp_h_mm": 2.5},
+        })
 
     for name in PICTURES:
         path = ROOT / "app" / "static" / "dino.png" if name == "dino" else _draw(name, folder)
@@ -138,6 +167,28 @@ def test_same_cutter(both, name):
     assert np.allclose(ours.extents, theirs.extents, atol=0.02)
     assert ours.volume == pytest.approx(theirs.volume, rel=1e-3)
     assert set(browser["info"]) == set(server["info"])
+
+
+STAMPED = ["dino", "word", "donut", "grid", "face", "mask", "chalk", "busy"]
+
+
+def test_same_shapes_have_a_stamp(both):
+    for side in both:
+        assert [name for name in SHAPES if side[name].get("stamp")] == STAMPED
+
+
+@pytest.mark.parametrize("name", STAMPED)
+def test_same_stamp(both, name):
+    ours, theirs = (trimesh.load(str(side[name]["stl"]).replace(".stl", "-stamp.stl")) for side in reversed(both))
+    assert ours.is_watertight and ours.is_winding_consistent
+    assert ours.body_count == theirs.body_count == 1
+    assert np.allclose(ours.extents, theirs.extents, atol=0.02)
+    # The plate is much the same on every stamp, so look at the lines alone.
+    lines = [m.section(plane_origin=[0, 0, 4], plane_normal=[0, 0, 1]) for m in (ours, theirs)]
+    assert len(lines[0].discrete) == len(lines[1].discrete)
+    assert lines[0].length == pytest.approx(lines[1].length, rel=0.02)
+    assert ours.volume == pytest.approx(theirs.volume, rel=2e-3)
+    assert set(both[0][name]["stamp"]) == set(both[1][name]["stamp"])
 
 
 def test_same_refusal(both):
