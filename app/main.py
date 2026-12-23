@@ -582,6 +582,11 @@ class TraceSettings:
         extraction_mode: str = Form("auto"),
         delta_e_threshold: float = Form(28.0),
         topology: str = Form("auto"),
+        border: float | None = Form(
+            None,
+            description="Border round the drawing, as a percentage of the cookie's longer side (0 to 15). "
+            "Leave it out to add one only when the drawing is in separate pieces.",
+        ),
     ):
         self.threshold = threshold
         self.simplify = simplify
@@ -589,6 +594,7 @@ class TraceSettings:
         self.extraction_mode = extraction_mode
         self.delta_e_threshold = delta_e_threshold
         self.topology = topology
+        self.border = border
 
     def png_kwargs(self) -> dict[str, Any]:
         return {
@@ -598,6 +604,7 @@ class TraceSettings:
             "extraction_mode": self.extraction_mode,
             "delta_e_threshold": self.delta_e_threshold,
             "topology": self.topology,
+            "border": self.border,
         }
 
     def stl_kwargs(self) -> dict[str, Any]:

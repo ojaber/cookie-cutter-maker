@@ -56,10 +56,16 @@ the preview shows the cutter as you would use it, with the rim on top. The file
 stands on its rim, ready to print, so in a slicer it looks mirrored. Tick
 "Mirror" to flip the cookie.
 
-A cutter is one piece, so a picture with several separate shapes gives a cutter
-for the biggest one, and says so. Holes in the shape are filled in unless you
-turn on "Keep holes", which adds a wall around each hole and flat bars across
-the grip side to hold it.
+![Words and a paw print, each joined into one cookie by a border](docs/images/border.png)
+
+A cutter cuts one piece. A picture in several pieces, like a word or a paw
+print, gets a border just wide enough to join them, and the preview shows the
+drawing inside it. "Border" changes it, puts one round a single shape, or at 0
+cuts only the biggest piece. The border grows and shrinks with the cookie.
+Pieces too far apart to join are left out, and the page says so.
+
+Holes in the shape are filled in unless you turn on "Keep holes", which adds a
+wall around each hole and flat bars across the grip side to hold it.
 
 ## Four ways to make a shape
 

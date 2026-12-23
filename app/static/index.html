@@ -686,6 +686,16 @@
 
           <div class="field">
             <div class="field-head">
+              <label for="border">Border</label>
+              <span class="spacer"></span>
+              <output class="val" id="borderVal" for="border">0.0</output>
+              <span class="unit">mm</span>
+            </div>
+            <input id="border" type="range" min="0" max="15" value="0" step="0.5"/>
+          </div>
+
+          <div class="field">
+            <div class="field-head">
               <label for="thr">Darkness cutoff</label>
               <span class="tip" tabindex="0" data-tip="Raise it if parts are missing. Lower it if specks appear.">?</span>
               <span class="spacer"></span>
@@ -1012,6 +1022,16 @@ bindRange('simp', 'simpVal');
 bindRange('smooth', 'smoothVal', (v) => Number(v).toFixed(1));
 bindRange('tipSmooth', 'tipSmoothVal', (v) => Number(v).toFixed(1));
 
+// The slider holds a share of the cookie's longer side, so the border grows and
+// shrinks with the cookie. People think in millimetres, so show those.
+let cookieSides = 1;        // longer side / width
+let borderChosen = false;   // until it is, the server picks one that fits the picture
+function showBorder() {
+  $('borderVal').textContent = ($('border').value / 100 * $('width').value * cookieSides).toFixed(1);
+}
+$('width').addEventListener('input', showBorder);
+$('border').addEventListener('input', () => { borderChosen = true; showBorder(); });
+
 /* ── Tabs ─────────────────────────────────────────────────────────────── */
 const TABS = {
   png:    { tab: $('tabPng'),    pane: $('panePng'),    cta: null },
@@ -1133,6 +1153,7 @@ function applyDetectedStlWidth(data) {
   if (!stlWidthAutoLocked || current === 95 || current === 0) {
     widthEl.value = String(rounded);
     $('widthVal').textContent = String(rounded);
+    showBorder();
   }
 }
 $('width').addEventListener('input', () => {
@@ -1149,7 +1170,8 @@ function markTraceDirty() {
 function clearTraceDirty() {
   $('btnTrace').classList.remove('pending');
 }
-['thr', 'simp', 'smooth', 'topology'].forEach((id) => {
+const TRACE_SETTING_IDS = ['border', 'thr', 'simp', 'smooth', 'topology'];
+TRACE_SETTING_IDS.forEach((id) => {
   $(id).addEventListener('input', markTraceDirty);
 });
 
@@ -1207,12 +1229,13 @@ STL_SETTING_IDS.forEach((id) => {
   el.addEventListener(el.type === 'checkbox' ? 'change' : 'input', markStlDirty);
 });
 
-function setStep2Enabled(enabled, sourceKind) {
-  ['thr', 'simp', 'smooth', 'topology'].forEach((id) => { $(id).disabled = !enabled; });
+function setStep2Enabled(enabled, sourceKind, isLattice) {
+  TRACE_SETTING_IDS.forEach((id) => { $(id).disabled = !enabled; });
   $('btnTrace').disabled = !enabled;
   // Only show what changes this kind of shape.
-  for (const id of ['thr', 'simp', 'smooth', 'topology']) {
-    const used = enabled && (sourceKind !== 'stl' || id === 'simp' || id === 'topology');
+  for (const id of TRACE_SETTING_IDS) {
+    const used = enabled && (sourceKind !== 'stl' || id === 'simp' || id === 'topology')
+      && !(isLattice && id === 'border');
     $(id).closest('.field').hidden = !used;
   }
   $('step2Note').hidden = enabled;
@@ -1237,7 +1260,7 @@ function applyTopologyResponse(data, sourceKind) {
   if (data && data.warning) showAlert('outlineAlert', 'warn', esc(data.warning));
   else clearAlert('outlineAlert');
   applyGridSpecUi();
-  setStep2Enabled(!gridSpecSize, sourceKind);
+  setStep2Enabled(!gridSpecSize, sourceKind, isLattice);
   unlockSteps();
   setPill(2, '');
   setPill(3, '');   // a new outline means no cutter is built from it yet
@@ -1256,7 +1279,7 @@ let current = null;   // { source, data, trace, svg, traceKey }
 let cutter = null;    // { stl: Blob, name, info, stlKey }
 
 function traceSettingsKey() {
-  return JSON.stringify(['thr', 'simp', 'smooth', 'topology'].map((id) => $(id).value));
+  return JSON.stringify(TRACE_SETTING_IDS.map((id) => $(id).value));
 }
 function stlSettingsKey() {
   const fd = new FormData();
@@ -1295,30 +1318,38 @@ function showSourcePreview() {
 }
 
 // The outline as the cookie will come out with the current settings. The server
-// sends it filled in and the right way round.
-function outlineSvg(entry) {
+// sends it filled in and the right way round. With a border on it, the preview
+// also shows the drawing, which is not part of what gets cut.
+function outlineSvg(entry, preview = false) {
   const polygon = entry.trace.polygon;
   const holes = $('keepHoles').checked && polygon && polygon.type === 'Polygon' ? polygon.coordinates.slice(1) : [];
   const mirror = $('mirror').checked;
-  if (!entry.svg || (!holes.length && !mirror)) return entry.svg;
+  const drawing = preview ? entry.data.drawing : '';
+  if (!entry.svg || (!holes.length && !mirror && !drawing)) return entry.svg;
   const doc = new DOMParser().parseFromString(entry.svg, 'image/svg+xml');
   const group = doc.querySelector('g');
-  for (const ring of holes) {
+  const addPath = (d, fill) => {
     const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
-    path.setAttribute('d', `M${ring.map((p) => p.join(',')).join('L')}Z`);
-    path.setAttribute('fill', 'white');
+    path.setAttribute('d', d);
+    path.setAttribute('fill', fill);
+    path.setAttribute('fill-rule', 'evenodd');
     group.appendChild(path);
+  };
+  if (drawing) {
+    group.querySelector('path').setAttribute('fill', '#e9c79a');
+    addPath(drawing, '#4a2f1b');
   }
+  for (const ring of holes) addPath(`M${ring.map((p) => p.join(',')).join('L')}Z`, 'white');
   if (mirror) {
-    const width = doc.documentElement.getAttribute('viewBox').split(' ')[2];
-    group.setAttribute('transform', `translate(${width},0) scale(-1,1) ${group.getAttribute('transform')}`);
+    const [left, , width] = doc.documentElement.getAttribute('viewBox').split(' ').map(Number);
+    group.setAttribute('transform', `translate(${2 * left + width},0) scale(-1,1) ${group.getAttribute('transform')}`);
   }
   return new XMLSerializer().serializeToString(doc);
 }
 
 function showOutlinePreview() {
   if (current && current.svg) {
-    setPreviewImage('svgPreview', new Blob([outlineSvg(current)], { type: 'image/svg+xml' }), 'Traced outline preview');
+    setPreviewImage('svgPreview', new Blob([outlineSvg(current, true)], { type: 'image/svg+xml' }), 'Traced outline preview');
   } else {
     setPreviewPlaceholder('svgPreview', '');
   }
@@ -1723,6 +1754,7 @@ async function traceSource(source, alertRegion) {
     fd.append('simplify', $('simp').value / 10000);
     fd.append('smooth_radius', $('smooth').value);
     fd.append('topology', $('topology').value || 'auto');
+    if (borderChosen) fd.append('border', $('border').value);
     data = await postForm('/trace/from-png', fd, opts);
   } else if (source.kind === 'stl') {
     fd.append('file', source.file);
@@ -1745,6 +1777,15 @@ async function traceSource(source, alertRegion) {
   return { source, data, trace: data.trace, svg: data.svg || '', traceKey };
 }
 
+// Show the border the outline came back with.
+function applyBorder(entry) {
+  const ring = entry.trace.polygon && entry.trace.polygon.coordinates[0];
+  const span = (i) => { const v = ring.map((p) => p[i]); return v.reduce((a, b) => Math.max(a, b)) - v.reduce((a, b) => Math.min(a, b)); };
+  cookieSides = ring && ring.length ? Math.max(1, span(1) / span(0)) : 1;
+  if (!borderChosen) $('border').value = entry.data.border || 0;
+  showBorder();
+}
+
 // Make a fresh trace the shape everything else works from. Any cutter built
 // from the previous one no longer matches it, so that goes.
 function setCurrent(entry) {
@@ -1752,6 +1793,7 @@ function setCurrent(entry) {
   cutter = null;
   buildDownloads(null);
   applyTopologyResponse(entry.data, entry.source.kind);
+  applyBorder(entry);
   showSourcePreview();
   showOutlinePreview();
   if (entry.source.kind === 'stl') showInViewer(entry.source.file, true);
@@ -1815,6 +1857,7 @@ async function runStep1(source = null) {
     if (source.kind === 'png') showLocalImagePreview(source.file);
     setPreviewPlaceholder('svgPreview', 'Tracing…');
     if (source.kind === 'png') source = { ...source, file: await prepareImage(source.file) };
+    borderChosen = false;
     const entry = await traceSource(source, 'alert1');
     $('mirror').checked = false;   // chosen for the last shape, not this one
     setCurrent(entry);

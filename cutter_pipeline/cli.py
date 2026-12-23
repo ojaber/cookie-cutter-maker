@@ -56,6 +56,8 @@ def main():
     p.add_argument("--simplify", type=float, default=SIMPLIFY)
     p.add_argument("--smooth-radius", type=float, default=1.0, help="Gaussian blur radius (pixels) before tracing")
 
+    p.add_argument("--border", type=float, default=None, help="Border round the drawing, as a percentage of the cookie's longer side (0 to 15); by default only added when the drawing is in separate pieces")
+
     args = p.parse_args()
     os.makedirs(args.outdir, exist_ok=True)
 
@@ -87,6 +89,7 @@ def main():
             simplify_epsilon=args.simplify,
             smooth_radius=args.smooth_radius,
             topology=args.topology,
+            border=args.border,
         )
 
     stl_path = os.path.join(args.outdir, f"{args.name}.stl")
