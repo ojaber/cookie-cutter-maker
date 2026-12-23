@@ -24,6 +24,10 @@ def _union_solids(meshes: list) -> "trimesh.Trimesh | None":
         return solids[0]
     try:
         result = trimesh.boolean.union(solids)
+    except MemoryError:
+        # Not a backend failure: gluing the parts together instead would hand
+        # back a broken cutter without saying so.
+        raise
     except Exception:
         result = trimesh.util.concatenate(solids)
         result.merge_vertices()

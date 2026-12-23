@@ -160,18 +160,45 @@ def _trace_single(
 MAX_TRACE_PIXELS = int(os.environ.get("MAX_TRACE_PIXELS", "").strip() or 2_000_000)
 
 
+def _flatten_and_reduce(img: Image.Image, factor: int = 1) -> Image.Image:
+    """Put ``img`` on a white background and box-shrink it by ``factor``.
+
+    Works in horizontal strips. Pillow's own resize first copies the whole
+    bitmap whenever there is an alpha channel, so a 49 MP RGBA picture needed
+    another 200 MB on top of the 200 MB it already occupied.
+    """
+    w, h = img.size
+    out = Image.new("RGB", (-(-w // factor), -(-h // factor)), "white")
+    step = factor * max(1, 256 // factor)
+    has_alpha = img.has_transparency_data
+    for top in range(0, h, step):
+        strip = img.crop((0, top, w, min(h, top + step)))
+        if has_alpha:
+            strip = strip.convert("RGBA")
+            backdrop = Image.new("RGBA", strip.size, "white")
+            backdrop.alpha_composite(strip)
+            strip = backdrop
+        strip = strip.convert("RGB")
+        if factor > 1:
+            strip = strip.reduce(factor)
+        out.paste(strip, (0, top // factor))
+    return out
+
+
 def fit_for_tracing(img: Image.Image) -> tuple[Image.Image, float]:
-    """Downscale an image to at most MAX_TRACE_PIXELS.
+    """Downscale an image to at most MAX_TRACE_PIXELS, on a white background.
 
     Returns the image to trace and the linear scale factor applied (1.0 when
-    untouched) so pixel-denominated settings can be adjusted to match.
+    not resized) so pixel-denominated settings can be adjusted to match.
+
+    Transparency is flattened because dropping it (what a plain RGB convert
+    does) reveals whatever colour the hidden pixels hold. That is usually
+    black, which turned a black logo on a clear background into a solid block.
     """
-    if MAX_TRACE_PIXELS <= 0:
-        return img, 1.0
     w, h = img.size
     pixels = w * h
-    if pixels <= MAX_TRACE_PIXELS:
-        return img, 1.0
+    if MAX_TRACE_PIXELS <= 0 or pixels <= MAX_TRACE_PIXELS:
+        return (_flatten_and_reduce(img) if img.has_transparency_data else img), 1.0
     scale = (MAX_TRACE_PIXELS / pixels) ** 0.5
     # Floor rather than round: rounding up can land just over the cap, and the
     # promise here is "at most MAX_TRACE_PIXELS".
@@ -182,12 +209,85 @@ def fit_for_tracing(img: Image.Image) -> tuple[Image.Image, float]:
         img.draft("RGB", target)
     except Exception:
         pass
-    resized = img.resize(target, Image.LANCZOS)
+    # Shrink by a whole factor first, then resample the small remainder.
+    factor = max(1, min(img.width // target[0], img.height // target[1]))
+    resized = _flatten_and_reduce(img, factor).resize(target, Image.LANCZOS)
     logger.info(
         "Tracing at %dx%d instead of %dx%d (%.1f MP -> %.1f MP) to bound memory.",
         target[0], target[1], w, h, pixels / 1e6, (target[0] * target[1]) / 1e6,
     )
     return resized, scale
+
+
+def _load_for_tracing(png_path: str) -> tuple[Image.Image, float]:
+    """Open and size an upload, turning decode failures into a ValueError."""
+    try:
+        with Image.open(png_path) as src:
+            img, scale = fit_for_tracing(src)
+            img.load()
+    except (OSError, SyntaxError, EOFError) as exc:
+        raise ValueError(
+            "That image could not be read. It may be damaged or only partly "
+            "downloaded. Try saving it again, or take a screenshot of it."
+        ) from exc
+    return img, scale
+
+
+# Luminance limits for telling the dark bars around a picture from its paper.
+_BAR_MAX, _PAPER_MIN = 70, 185
+
+
+def _panel_rows(gray: np.ndarray) -> tuple[int, int] | None:
+    """Rows of the light panel between two dark bars, or None.
+
+    Deliberately strict, because a design can have dark bands of its own: both
+    bars must reach both sides, the panel must fill the space between them, and
+    the rows next to each bar must be blank paper. A letter "I" that fills the
+    page has the first two but not the last, since its stem meets both bars.
+    """
+    h, w = gray.shape
+    edge = max(2, w // 100)
+    sides = np.hstack([gray[:, :edge], gray[:, -edge:]])
+    dark, light = sides.max(axis=1) < _BAR_MAX, sides.min(axis=1) > _PAPER_MIN
+    rows = np.flatnonzero(light)
+    if rows.size < 0.2 * h:
+        return None
+    top, bottom = int(rows[0]), int(rows[-1]) + 1
+    min_bar = 0.04 * h
+    if top < min_bar or h - bottom < min_bar or not light[top:bottom].mean() > 0.98:
+        return None
+    if min(dark[:top].mean(), dark[bottom:].mean()) < 0.98:
+        return None
+    # Step inside the seam, which resampling can leave a few rows of grey on.
+    inset = max(1, h // 200)
+    top, bottom = top + inset, bottom - inset
+    if bottom - top < 16:
+        return None
+    if min((gray[top] > _PAPER_MIN).mean(), (gray[bottom - 1] > _PAPER_MIN).mean()) < 0.99:
+        return None
+    if not (gray[top:bottom] < 128).any():
+        return None
+    return top, bottom
+
+
+def trim_dark_bars(img: Image.Image) -> Image.Image | None:
+    """Crop a screenshot of a picture down to the picture.
+
+    A photo viewer shows a square picture between two black bars. Left in, the
+    bars are the largest dark shapes in the image and get traced instead of the
+    drawing. Returns None when there is nothing to trim.
+    """
+    trimmed = None
+    for vertical in (True, False):
+        gray = np.asarray((trimmed or img).convert("L"))
+        span = _panel_rows(gray if vertical else gray.T)
+        if span is not None:
+            w, h = (trimmed or img).size
+            box = (0, span[0], w, span[1]) if vertical else (span[0], 0, span[1], h)
+            trimmed = (trimmed or img).crop(box)
+    if trimmed is not None:
+        logger.info("Trimmed dark bars: %dx%d -> %dx%d.", *img.size, *trimmed.size)
+    return trimmed
 
 
 def trace_png(
@@ -200,8 +300,10 @@ def trace_png(
     delta_e_threshold: float = 28.0,
     topology: TopologyParam = "auto",
 ) -> TraceResult:
-    img = Image.open(png_path)
-    img, trace_scale = fit_for_tracing(img)
+    img, trace_scale = _load_for_tracing(png_path)
+    trimmed = trim_dark_bars(img)
+    if trimmed is not None:
+        img = trimmed
     if smooth_radius > 0:
         # Radius is in pixels, so it has to shrink with the image to keep the
         # same visual effect.
@@ -213,9 +315,10 @@ def trace_png(
         threshold=threshold,
         delta_e_threshold=delta_e_threshold,
     )
+    if trimmed is not None:
+        warning = f"Ignored the dark bars around your picture. {warning}".strip()
 
-    arr = np.array(img.convert("L"))
-    h, w = arr.shape
+    w, h = img.size
     contours = measure.find_contours(binary.astype(float), 0.5)
     if not contours:
         raise ValueError("No contours found. Try adjusting threshold or extraction mode.")

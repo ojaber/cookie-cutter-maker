@@ -5,11 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
+import shapely
 import trimesh
 from PIL import Image, ImageDraw
 from scipy import ndimage
 from shapely.geometry import LineString, MultiPolygon, Polygon
-from shapely.ops import unary_union
 from skimage import measure
 
 from cutter_pipeline.lattice_extractor import LatticeDetectionError, extract_lattice_from_mask
@@ -76,6 +76,24 @@ class _Projection:
         return np.column_stack([x, y])
 
 
+def _union_triangles(triangles: np.ndarray, batch: int = 20_000):
+    """Union an (n, 3, 2) array of triangles, or None if all are degenerate.
+
+    Merged a batch at a time so that a dense model never has a geometry object
+    per face alive at once; for 320,000 faces that alone was about 100 MB.
+    """
+    a, b, c = triangles[:, 0], triangles[:, 1], triangles[:, 2]
+    twice_area = (b[:, 0] - a[:, 0]) * (c[:, 1] - a[:, 1]) - (c[:, 0] - a[:, 0]) * (b[:, 1] - a[:, 1])
+    triangles = triangles[twice_area != 0]
+    if len(triangles) == 0:
+        return None
+    parts = [
+        shapely.union_all(shapely.polygons(triangles[i : i + batch]))
+        for i in range(0, len(triangles), batch)
+    ]
+    return shapely.union_all(parts).buffer(0)
+
+
 def _project_mesh(mesh: trimesh.Trimesh, raster_size: int = 1024) -> _Projection:
     vertices_2d = np.asarray(mesh.vertices[:, :2], dtype=float)
     min_coords = vertices_2d.min(axis=0)
@@ -88,14 +106,7 @@ def _project_mesh(mesh: trimesh.Trimesh, raster_size: int = 1024) -> _Projection
     normalized = (vertices_2d - min_coords) / norm
     raster_range = np.where(range_coords > 0, range_coords, 1.0)
     raster_xy = (vertices_2d - min_coords) / raster_range
-    face_polys: list[Polygon] = []
-    for face in np.asarray(mesh.faces):
-        coords = normalized[face]
-        tri = Polygon(coords).buffer(0)
-        if tri.is_empty or tri.area <= 0:
-            continue
-        face_polys.append(tri)
-    geom = unary_union(face_polys).buffer(0) if face_polys else None
+    geom = _union_triangles(normalized[np.asarray(mesh.faces)])
     if geom is not None and geom.is_empty:
         geom = None
 

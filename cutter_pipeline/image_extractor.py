@@ -25,20 +25,20 @@ shape as the input image, ready for skimage.measure.find_contours.
 from __future__ import annotations
 
 import logging
-import os
 from typing import Literal
 
 import numpy as np
 from PIL import Image
-from scipy.ndimage import binary_dilation, binary_erosion, binary_fill_holes, gaussian_filter
+from scipy.ndimage import distance_transform_edt, gaussian_filter, label as label_regions
 from skimage import measure, morphology
 from skimage.color import rgb2lab
 from skimage.segmentation import felzenszwalb
 
+from cutter_pipeline import rembg_enabled
+
 logger = logging.getLogger(__name__)
 
-_rembg_enabled_raw = os.environ.get("REMBG_ENABLED", "true").strip().lower()
-REMBG_ENABLED: bool = _rembg_enabled_raw not in ("false", "0", "no")
+REMBG_ENABLED: bool = rembg_enabled()
 if not REMBG_ENABLED:
     logger.info("rembg is disabled via REMBG_ENABLED environment variable.")
 
@@ -135,6 +135,10 @@ def extract_mask_binary(gray: np.ndarray, threshold: int = 200) -> np.ndarray:
     return gray < threshold
 
 
+# The largest share of the image one dash may cover.
+MAX_DASH_FRACTION = 0.02
+
+
 def _looks_dashed(gray: np.ndarray, threshold: int = 200) -> bool:
     """
     Decide whether a near-binary image is a dashed/dotted outline rather
@@ -144,6 +148,11 @@ def _looks_dashed(gray: np.ndarray, threshold: int = 200) -> bool:
     dark foreground. A solid silhouette or a single closed-line outline
     has 1-2 dominant components; a dashed line breaks into many small
     pieces with no single dominant blob.
+
+    "No dominant blob" is not enough on its own: a phone screenshot of a
+    picture has two equal black bars, above and below it, and neither is
+    half of the total. A dash is a short stroke, so any piece covering a
+    real share of the image rules dashes out.
     """
     fg = gray < threshold
     if not fg.any():
@@ -155,7 +164,7 @@ def _looks_dashed(gray: np.ndarray, threshold: int = 200) -> bool:
     region_areas = np.bincount(labels.ravel())[1:]  # drop background
     largest = int(region_areas.max())
     total = int(region_areas.sum())
-    return largest / total < 0.5
+    return largest / total < 0.5 and largest < MAX_DASH_FRACTION * gray.size
 
 
 def extract_mask_dashed(
@@ -175,9 +184,16 @@ def extract_mask_dashed(
     When *bridge_radius* is None, the smallest radius that successfully
     closes the loop is used — this preserves fine detail (small bumps,
     petals, scallops) that a larger radius would smooth away.
+
+    Dilating and eroding by a disk of radius r is the same as thresholding a
+    distance transform at r, so one transform serves every radius tried.
+    Morphology with an explicit disk costs (pixels x disk area) for each
+    radius instead, which took 40 s and 500 MB on a 2 MP image.
     """
     h, w = gray.shape
     raw = gray < threshold
+    if not raw.any():
+        return np.zeros_like(raw, dtype=bool)
 
     if bridge_radius is not None:
         radii = [bridge_radius]
@@ -187,22 +203,30 @@ def extract_mask_dashed(
 
     chosen_r: int | None = None
     closed: np.ndarray | None = None
+    distance = distance_transform_edt(~raw).astype(np.float32)
     for r in radii:
-        struct = morphology.disk(r)
-        dilated = binary_dilation(raw, structure=struct)
-        filled = binary_fill_holes(dilated)
-        # gain > 1.5 means fill_holes enclosed an interior — the dashes
-        # now form a closed loop after dilation.
-        if filled is not None and filled.sum() > dilated.sum() * 1.5:
+        # Regions the dilated dashes leave uncovered. Those touching the image
+        # border are outside the shape; any others are enclosed by it.
+        labels, n = label_regions(distance > r)
+        areas = np.bincount(labels.ravel(), minlength=n + 1)
+        outside = np.zeros(n + 1, dtype=bool)
+        for border in (labels[0], labels[-1], labels[:, 0], labels[:, -1]):
+            outside[border] = True
+        outside[0] = False  # label 0 is the dilated dashes themselves
+        enclosed = int(areas[1:].sum() - areas[outside].sum())
+        # A sizeable enclosed area means the dashes now form a closed loop.
+        if enclosed > 0.5 * int(areas[0]):
             chosen_r = r
-            closed = filled
+            closed = ~outside[labels]
             break
+    del distance
 
     if closed is None or chosen_r is None:
         return np.zeros_like(raw, dtype=bool)
 
     logger.info("Dashed extraction bridged at radius=%d.", chosen_r)
-    mask = binary_erosion(closed, structure=morphology.disk(chosen_r))
+    # Pad so the image edge counts as outside, as it does for an erosion.
+    mask = distance_transform_edt(np.pad(closed, 1))[1:-1, 1:-1] > chosen_r
 
     if not mask.any():
         return mask
