@@ -5,7 +5,7 @@
 Turn a picture or a word into a 3D-printable cookie cutter, with a stamp for the
 lines inside. Drop in a drawing, a
 logo, a photo or a 3D model, or type a name in English or Arabic. Check the
-outline it traced, and download an STL that is ready for your slicer.
+outline it traced, and download an STL or 3MF that is ready for your slicer.
 
 ![A dinosaur drawing, the outline traced from it, and the finished 3D cutter](docs/images/hero.png)
 
@@ -78,9 +78,14 @@ A cutter only cuts round the outside. For the lines inside, like an eye, a door
 or the letters of a name, there is a stamp: a second piece that drops into the
 cutter and presses them in. The preview shows what it will press. Cut the
 cookie and leave the cutter there, drop the stamp in with the lines down, and
-press. Then lift off the cutter, and the stamp after it. The two files can go on
-the bed together and print in one go. Neither needs supports. The stamp looks
-backwards, so that the cookie does not. Photos, grids and 3D models get none.
+press. Then lift off the cutter, and the stamp after it. Neither needs supports.
+The stamp looks backwards, so that the cookie does not. Photos, grids and 3D
+models get none.
+
+The cutter and the stamp each download as an STL. The 3MF has both in one file,
+next to each other on the bed, so they print in one go. It is also smaller and
+says that its sizes are millimetres. Your browser makes it from the STLs, in
+`app/static/downloads.js`, so the API and the command line only give STLs.
 
 Holes in the shape are filled in unless you turn on "Keep holes", which adds a
 wall around each hole and flat bars across the grip side to hold it.

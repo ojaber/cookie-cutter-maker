@@ -1615,69 +1615,9 @@ function lockSteps() {
 }
 
 /* ── Downloads ────────────────────────────────────────────────────────── */
-// A ZIP with no compression: STLs barely shrink anyway, and this keeps the
-// whole thing to a few dozen lines instead of a library.
-const CRC_TABLE = (() => {
-  const t = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
-    t[n] = c >>> 0;
-  }
-  return t;
-})();
-function crc32(bytes) {
-  let c = 0xFFFFFFFF;
-  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
-  return (c ^ 0xFFFFFFFF) >>> 0;
-}
-async function makeZip(entries) {
-  const enc = new TextEncoder();
-  const now = new Date();
-  const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
-  const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
-  const parts = [], central = [];
-  let offset = 0;
-  for (const { name, blob } of entries) {
-    const data = new Uint8Array(await blob.arrayBuffer());
-    const nameBytes = enc.encode(name);
-    const crc = crc32(data);
-    const local = new DataView(new ArrayBuffer(30));
-    local.setUint32(0, 0x04034b50, true);
-    local.setUint16(4, 20, true);
-    local.setUint16(6, 0x0800, true);          // names are UTF-8
-    local.setUint16(8, 0, true);               // stored
-    local.setUint16(10, dosTime, true);
-    local.setUint16(12, dosDate, true);
-    local.setUint32(14, crc, true);
-    local.setUint32(18, data.length, true);
-    local.setUint32(22, data.length, true);
-    local.setUint16(26, nameBytes.length, true);
-    parts.push(local, nameBytes, data);
-    const cen = new DataView(new ArrayBuffer(46));
-    cen.setUint32(0, 0x02014b50, true);
-    cen.setUint16(4, 20, true);
-    cen.setUint16(6, 20, true);
-    cen.setUint16(8, 0x0800, true);
-    cen.setUint16(12, dosTime, true);
-    cen.setUint16(14, dosDate, true);
-    cen.setUint32(16, crc, true);
-    cen.setUint32(20, data.length, true);
-    cen.setUint32(24, data.length, true);
-    cen.setUint16(28, nameBytes.length, true);
-    cen.setUint32(42, offset, true);
-    central.push(cen, nameBytes);
-    offset += 30 + nameBytes.length + data.length;
-  }
-  const centralSize = central.reduce((n, p) => n + p.byteLength, 0);
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true);
-  end.setUint16(8, entries.length, true);
-  end.setUint16(10, entries.length, true);
-  end.setUint32(12, centralSize, true);
-  end.setUint32(16, offset, true);
-  return new Blob([...parts, ...central, end], { type: 'application/zip' });
-}
+// Fetched with the page, so that it is there when a cutter is done. Without
+// it the STLs can still be downloaded.
+const packer = import('/static/downloads.js').catch(() => null);
 
 let downloadUrls = [];
 function releaseDownloadUrls() {
@@ -1685,7 +1625,7 @@ function releaseDownloadUrls() {
   downloadUrls = [];
 }
 
-// `entry` is the shape the cutter was built from. Building the ZIP awaits,
+// `entry` is the shape the cutter was built from. Packing the files awaits,
 // and a new shape can be traced meanwhile; then this returns false and shows
 // nothing, rather than pairing the old cutter with the new shape's files.
 async function buildDownloads(c, entry = current) {
@@ -1697,8 +1637,12 @@ async function buildDownloads(c, entry = current) {
 
   const svgBlob = entry.svg ? new Blob([outlineSvg(entry)], { type: 'image/svg+xml' }) : null;
   const sourceFile = entry.source.file || null;
-  const zipEntries = [{ name: `${c.name}.stl`, blob: c.stl }];
-  if (c.stamp) zipEntries.push({ name: `${c.name}-stamp.stl`, blob: c.stamp });
+  const pack = await packer;
+  const parts = [{ name: c.name, blob: c.stl }];
+  if (c.stamp) parts.push({ name: `${c.name}-stamp`, blob: c.stamp });
+  const model = pack && await pack.make3mf(parts);
+  const zipEntries = parts.map(({ name, blob }) => ({ name: `${name}.stl`, blob }));
+  if (model) zipEntries.push({ name: `${c.name}.3mf`, blob: model });
   if (svgBlob) zipEntries.push({ name: `${c.name}.svg`, blob: svgBlob });
   if (sourceFile) {
     // An upload can share the cutter's name (cookie_cutter.stl in, cookie_cutter.stl
@@ -1710,7 +1654,7 @@ async function buildDownloads(c, entry = current) {
     zipEntries.push({ name: sourceName, blob: sourceFile });
   }
   zipEntries.push({ name: 'trace.json', blob: new Blob([JSON.stringify(entry.trace)], { type: 'application/json' }) });
-  const zipBlob = await makeZip(zipEntries);
+  const zipBlob = pack && await pack.makeZip(zipEntries);
   if (entry !== current) return false;
 
   const addLink = (el, blob, filename) => {
@@ -1729,10 +1673,14 @@ async function buildDownloads(c, entry = current) {
   addStl(c.stamp ? 'Download cutter' : 'Download STL', c.stl, `${c.name}.stl`);
   if (c.stamp) addStl('Download stamp', c.stamp, `${c.name}-stamp.stl`);
 
-  const zipA = document.createElement('a');
-  zipA.className = 'btn btn-secondary';
-  zipA.textContent = 'Everything (.zip)';
-  links.appendChild(addLink(zipA, zipBlob, `${c.name}.zip`));
+  const addPacked = (label, blob, filename) => {
+    const a = document.createElement('a');
+    a.className = 'btn btn-secondary';
+    a.textContent = label;
+    links.appendChild(addLink(a, blob, filename));
+  };
+  if (model) addPacked(c.stamp ? 'Both together (.3mf)' : 'Download 3MF', model, `${c.name}.3mf`);
+  if (zipBlob) addPacked('Everything (.zip)', zipBlob, `${c.name}.zip`);
 
   const minor = document.createElement('div');
   minor.className = 'dl-minor';
